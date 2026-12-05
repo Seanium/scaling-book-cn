@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>如何理解 TPU（How to Think About TPUs） · 交互精学版 · 如何扩展你的模型</title>
+  <meta name="description" content="MXU、VPU、VMEM、HBM 与 2D/3D Torus ICI 互联" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['$', '$'], ['\\(', '\\)']],
+        displayMath: [['$$', '$$'], ['\\[', '\\]']],
+        processEscapes: true,
+        tags: 'ams'
+      },
+      options: {
+        skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+      }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">如何扩展你的模型<span>✨ 交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">✨ 交互精学版</a>
+        <a href="../../tpus/" class="">📖 完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://jax-ml.github.io/scaling-book/tpus/" target="_blank" rel="noopener">原文 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/scaling-book-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看本项目 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航">
+      <div class="sidebar-group-title">概览与基础</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link" href="../roofline/"><span class="nav-part">P1</span><span>屋顶线 Roofline</span></a>
+<a class="nav-link active" href="../tpus/"><span class="nav-part">P2</span><span>理解 TPU 架构</span></a>
+<a class="nav-link" href="../sharding/"><span class="nav-part">P3</span><span>分片矩阵乘法</span></a>
+<div class="sidebar-group-title">训练与扩展</div>
+<a class="nav-link" href="../transformers/"><span class="nav-part">P4</span><span>Transformer 数学</span></a>
+<a class="nav-link" href="../training/"><span class="nav-part">P5</span><span>训练并行化策略</span></a>
+<a class="nav-link" href="../applied-training/"><span class="nav-part">P6</span><span>实战：训练 LLaMA 3</span></a>
+<div class="sidebar-group-title">推理与实战</div>
+<a class="nav-link" href="../inference/"><span class="nav-part">P7</span><span>Transformer 推理</span></a>
+<a class="nav-link" href="../applied-inference/"><span class="nav-part">P8</span><span>实战：部署 LLaMA 3</span></a>
+<div class="sidebar-group-title">工程与延伸</div>
+<a class="nav-link" href="../profiling/"><span class="nav-part">P9</span><span>性能剖析 Profiling</span></a>
+<a class="nav-link" href="../jax-stuff/"><span class="nav-part">P10</span><span>用 JAX 编程 TPU</span></a>
+<a class="nav-link" href="../conclusion/"><span class="nav-part">P11</span><span>总结与延伸阅读</span></a>
+<a class="nav-link" href="../gpus/"><span class="nav-part">P12</span><span>理解 GPU 架构</span></a>
+    </aside>
+
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 2 · 交互精学版 · Visual Guide</div>
+        <h1 class="chapter-title">如何理解 TPU（How to Think About TPUs）</h1>
+        <p class="chapter-subtitle">MXU、VPU、VMEM、HBM 与 2D/3D Torus ICI 互联</p>
+        <div class="chapter-meta">
+          <span>原著：Google DeepMind（Austin et al., 2025）</span>
+          <span>·</span>
+          <a href="../../tpus/">切换至本章完整逐字译文版 →</a>
+          <span>·</span>
+          <a href="https://jax-ml.github.io/scaling-book/tpus/" target="_blank" rel="noopener">英文原版 ↗</a>
+        </div>
+      </header>
+
+      <article class="prose">
+        <div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">① 单芯片 = 矩阵乘法超级工厂</div>
+    <p>核心是 <strong>TensorCore</strong>（MXU 脉动阵列 + VPU 向量单元 + VMEM 片上极速 SRAM）与紧贴其侧的大容量 <strong>HBM</strong>，靠流水线重叠持续喂饱算力。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">② 四级带宽金字塔</div>
+    <p><strong>VMEM ≫ HBM ≫ ICI ≫ PCIe &gt; DCN</strong>。系统优化的第一法则，是让高频数据尽量停留在更靠近 MXU 的高速层级中。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">③ 2D/3D Torus 芯片直连网</div>
+    <p>芯片间靠 <strong>ICI</strong> 直连 4 或 6 个邻居，配合可重构光开关 <strong>OCS</strong> 拼出万卡级 Superpod——省去昂贵交换机，按常数端口优雅扩展。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">④ 硬件铁律与 Roofline 估算</div>
+    <p>矩阵维度须对齐 <strong>128/256</strong> 防 Padding 浪费；低精度算力翻倍；掌握全代际规格表后，30 秒即可心算集群瓶颈与延迟下界。</p>
+  </div>
+</div>
+<p class="announce">正在学习 GPU 集群？强烈推荐搭配阅读专门解析 NVIDIA GPU 与 NVLink 的<a href="../gpus">第 12 节</a>！</p>
+<h2 id="01-单颗-tpu-芯片长什么样"><span class="step-badge">01</span> 单颗 TPU 芯片长什么样？</h2>
+<p>剥开所有复杂的工程细节，<strong>一颗 TPU 本质上就是一台专为矩阵乘法打造的超级计算核心（TensorCore），旁边紧贴着一座大容量高速显存仓库（HBM，High-Bandwidth Memory）</strong><a class="cite-ref" href="#ref-tpu_paper" title="TPU v4: An optically reconfigurable supercomputer for machine learning with hardware support for embeddings">[Jouppi et al., 2023]</a>。</p>
+<figure class="book-figure"><img src="../../assets/img/tpu-chip.png" alt="图：TPU 芯片的核心组成。左侧灰色区域为 TensorCore，内部包含矩阵乘法单元（MXU）、向量处理单元（VPU）和片上向量内存（VMEM）；右侧则是大容量高带宽显存（HBM）。" loading="lazy" /><figcaption><b>图：</b>TPU 芯片的核心组成。左侧灰色区域为 TensorCore，内部包含矩阵乘法单元（MXU）、向量处理单元（VPU）和片上向量内存（VMEM）；右侧则是大容量高带宽显存（HBM）。</figcaption></figure>
+<p>先动手点一点下面的芯片解剖图，把五大核心模块的分工刻进脑海里：</p>
+<div class="interactive-widget" data-widget="tpu-internals"></div>
+<h3 id="tensorcore-内部三大件-hbm">TensorCore 内部三大件 + HBM</h3>
+<ul>
+<li><strong>MXU（Matrix Multiply Unit，矩阵乘法单元）——算力心脏</strong>：依托二维<strong>脉动阵列（Systolic Array）</strong>（详见<a href="#appendix-b-how-does-a-systolic-array-work">附录 B</a>），在最新一代 <a href="https://cloud.google.com/tpu/docs/tpu7x#system_architecture">TPU7x</a> 上，单个 MXU 每 <code>4</code> 个时钟周期就能完成一次 <code>bf16[8,256] @ bf16[256,256] -&gt; f32[8,256]</code> 矩阵乘法。
+<ul>
+<li>在 <code>2.2 GHz</code> 主频下，单个 MXU 提供约 <code>5.8e14</code> bf16 FLOPs/s 算力。每颗 TPU7x 芯片有 <strong>2 个 TensorCore</strong>，每个核心含 <strong>2 个 MXU</strong>，单芯片 bf16 总算力高达 <strong><code>2.3e15</code> FLOPs/s</strong>（单核 <code>1.15e15</code> FLOPs/s）。</li>
+<li>切换低精度算力直接翻倍：单颗 TPU7x 可执行高达 <strong><code>4.6e15</code> fp8 OPs/s</strong>。</li>
+</ul>
+</li>
+<li><strong>VPU（Vector Processing Unit，向量处理单元）——通用数学工兵</strong>：负责 ReLU 等激活函数、逐元素加减乘除以及求和/取最大值等归约（Reduction）操作（详见<a href="#appendix-a-more-on-tpu-internals">附录 A</a>）。</li>
+<li><strong>VMEM（Vector Memory，向量内存）——紧贴算力的片上暂存器</strong>：位于 TensorCore 内部的超高速 SRAM Scratchpad。它类似 CPU 的 L1/L2 缓存，但容量更大且<strong>由编译器/程序员显式控制</strong>。在 TPU7x 上每芯片有 <code>128 MiB</code> VMEM（对比 <code>192 GiB</code> HBM）。<strong>HBM 中的任何数据都必须先搬进 VMEM，TensorCore 才能计算。</strong></li>
+<li><strong>HBM（High-Bandwidth Memory，高带宽显存）——主数据仓库</strong>：容量在几十到数百 GiB 量级（TPU7x 为 <a href="https://cloud.google.com/tpu/docs/tpu7x#system_architecture">192 GiB</a>）。计算时张量从 HBM 流式读入 VMEM 再送进 MXU，结果反向写回。HBM ↔ VMEM 带宽（TPU7x 约 <code>7 TB/s</code>）直接决定了<strong>显存受限（Memory-Bound）</strong>算子的速度上限。</li>
+<li><em>（图中右侧的 SMEM 与标量单元 Scalar Unit 负责取指与控制流，我们留在<a href="#appendix-a-more-on-tpu-internals">附录 A</a> 拆解。）</em></li>
+</ul>
+<div class="intuition-box"><header class="box-label">核心直觉 · 为什么 TPU 算矩阵乘法快到离谱？</header>
+<p>因为矩阵乘法是极少数能用 <strong>$O(n^2)$ 字节的数据搬运</strong>，换取 <strong>$O(n^3)$ 次计算量</strong> 的神仙算子<button type="button" class="fn-ref" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 正是 $O(n^3)$ 算力与 $O(n^2)$ 访存的悬殊比例，让 TPU 脉动阵列极易冲进算力受限（Compute-Bound）区，而不必像通用标量处理器那样被内存带宽死死卡住脖子。</span>！把 9216 颗 TPU7x 芯片拼成一个完整 Superpod，bf16 总算力高达 <strong>21 exaFLOPs/s</strong>——这已是地球上最强大的超级计算机量级，而 Google 拥有许多个这样的 Pod。</p>
+</div>
+<h3 id="流水线重叠pipelining永不让-mxu-空转">流水线重叠（Pipelining）：永不让 MXU 空转</h3>
+<p>TPU 上的一切操作都是<strong>深度流水线化（Pipelined）且相互重叠（Overlapped）</strong>的。执行矩阵乘法 $X \cdot A \to Y$ 时，硬件不会傻等整个大矩阵搬完再算，而是把 $X$ 和 $A$ 切成小块：</p>
+<ol>
+<li>DMA 把下一块数据从 <strong>HBM → VMEM</strong> 持续流式搬运；</li>
+<li>同时，<strong>MXU</strong> 正在把当前已在 VMEM 中的 <code>8×256</code> 激活块与 <code>256×256</code> 权重块相乘；</li>
+<li>同时，算完的结果块正从 <strong>VMEM → HBM</strong> 写回。</li>
+</ol>
+<p>下图直观展示了这一流水线在逐元素乘法（Elementwise Product）上的流动过程：</p>
+<figure class="book-figure"><img src="../../assets/img/pointwise-product.gif" alt="图：TPU 从 HBM 流式加载数据并执行逐元素乘法的流水线动画。数据按块（Chunk）连续涌入 VMEM → 向量寄存器（VREG）→ VPU，算完一块立刻回写，无需等待整个张量处理完毕。" loading="lazy" /><figcaption><b>图：</b>TPU 从 HBM 流式加载数据并执行逐元素乘法的流水线动画。数据按块（Chunk）连续涌入 VMEM → 向量寄存器（VREG）→ VPU，算完一块立刻回写，无需等待整个张量处理完毕。</figcaption></figure>
+<p>矩阵乘法的过程完全一致，只是计算站点换成了 MXU，且同一个权重块会被反复复用于多个激活块。一旦 HBM → VMEM 的供货速度赶不上 MXU/VPU 的消耗速度，计算单元就会“断粮停工”，系统落入<strong>带宽受限（Bandwidth-Bound）</strong>区。</p>
+<p class="takeaway"><strong>黄金法则：</strong>把 TPU 想象成一台极简高速流水线——数据从 HBM 搬进 VMEM，再送进脉动阵列（单 MXU 每秒可执行约 290 万亿次乘加，即 $5.8 \times 10^{14}$ FLOPs/s）。决定算法能否跑满硬件的，归根结底是 <strong>HBM ↔ VMEM</strong> 与 <strong>VMEM ↔ MXU</strong> 这两级带宽。</p>
+<h3 id="vmem-带来的算术强度红利">VMEM 带来的“算术强度红利”</h3>
+<p>虽然 VMEM 容量极小，但它的带宽高得吓人——<strong>在 TPU7x 上，VMEM 带宽约为 HBM 带宽的 7 倍</strong>（较早世代甚至超过 20 倍）。结合<a href="../roofline">第 1 节</a>的屋顶线理论：</p>
+<div class="formula-card"><header class="box-label">核心推论 · 驻留 VMEM 如何拯救小 Batch 算子</header>
+<p>如果一个算子能把输入/权重直接塞进 VMEM 读写，它的临界算术强度（拐点）会直接降低约 <strong>7 倍</strong>（对应 VMEM / HBM 带宽倍数）。这意味着：</p>
+<ul>
+<li>矩阵乘法在<strong>小得多的 Batch Size</strong> 下就能进入算力受限（Compute-Bound）区；</li>
+<li>原本算术强度很低的算子也能高效运行，唯一挑战就是 VMEM 太小，装不下大张量<button type="button" class="fn-ref" data-fn="2" aria-label="注释 2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> 工程上常用 <strong>VMEM 预取（Prefetching）</strong> 技巧：例如在 Transformer 执行 Attention 时，提前把接下来的 FFN 权重悄悄加载进 VMEM。只要分片后权重够小，就能把原本受限于显存带宽的权重读取开销完全藏在计算背后。</span>。</li>
+</ul>
+</div>
+<figure class="book-figure"><img src="../../assets/img/tpu-bandwidth.png" alt="图：TPU 芯片内部带宽层级示意。数据越靠近 MXU（如 VMEM），带宽越充沛但容量越小；越远离核心（HBM、PCIe），容量越大但带宽断崖式下跌。" loading="lazy" /><figcaption><b>图：</b>TPU 芯片内部带宽层级示意。数据越靠近 MXU（如 VMEM），带宽越充沛但容量越小；越远离核心（HBM、PCIe），容量越大但带宽断崖式下跌。</figcaption></figure>
+<h3 id="单芯片多核megacore与托盘-cpu-主机pcie">单芯片多核（MegaCore）与托盘 / CPU 主机（PCIe）</h3>
+<p>理解了单核，再往上放大一级看<strong>芯片与服务器主机</strong>的封装关系：</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>单芯片有几个 TensorCore？</h4>
+<ul>
+<li><strong>MegaCore 时代（v4 / v5p / v6 逻辑双核）</strong>：两颗 TensorCore 共享同一块 HBM，软件视角合并为<strong>一颗算力翻倍的超大逻辑核心</strong>。</li>
+<li><strong>TPU7x</strong>：取消 MegaCore 合并，改为在两个独立核心间架设高带宽直连链路。</li>
+<li><strong>TPU v3 及更早</strong>：双核各自拥有独立显存，视为两颗独立加速器。</li>
+<li><strong>推理专用芯片（v5e / v6e）</strong>：每颗芯片仅配 <strong>1 个 TensorCore</strong>，极致性价比。</li>
+</ul>
+</div>
+<div class="compare-card"><h4>芯片如何挂载到 CPU 主机？</h4>
+<ul>
+<li>芯片通常以 <strong>4 颗为一组</strong>排布在<strong>托盘（Tray）</strong>上，通过 <strong>PCIe</strong> 连到一台 CPU 主机（Host）。这就是我们在 Colab 或单台 TPU-VM 上最常见的形态<button type="button" class="fn-ref" data-fn="3" aria-label="注释 3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> 在 Cloud TPU VM 环境下，每个托盘作为一台独立虚拟机（VM）暴露出来，因此单台 VM 上可见的依然是 4 个核心。</span>。</li>
+<li><strong>TPU7x</strong>：单主机 1 个托盘（4 芯片 × 2 核 = <strong>8 核心</strong>）。</li>
+<li><strong>推理芯片（v5e / v6e）</strong>：单主机挂 <strong>2 个托盘</strong>（8 芯片 × 1 核 = <strong>8 核心</strong>）。</li>
+</ul>
+</div>
+</div>
+<figure class="book-figure img-small"><img src="../../assets/img/cores.png" alt="图：单颗 TPU 芯片上的单核配置与双核（MegaCore）共享 HBM 配置对比。" loading="lazy" /><figcaption><b>图：</b>单颗 TPU 芯片上的单核配置与双核（MegaCore）共享 HBM 配置对比。</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/img/pcie.png" alt="图：4 颗 TPU 芯片组成一个托盘，经由 PCIe 总线连接到宿主机 CPU 与 Host DRAM。" loading="lazy" /><figcaption><b>图：</b>4 颗 TPU 芯片组成一个托盘，经由 PCIe 总线连接到宿主机 CPU 与 Host DRAM。</figcaption></figure>
+<div class="intuition-box"><header class="box-label">性能警报 · PCIe 是条极窄的独木桥</header>
+<p>CPU Host DRAM 与 TPU HBM 之间的 PCIe 带宽非常有限。以 TPU v4 为例，单向 PCIe 带宽仅 <strong><code>16 GB/s</code></strong>，比 HBM 慢了将近 <strong>100 倍</strong>！你可以把冷数据或超大权重卸载（Offload）到主机内存，但千万别指望它能高频高速地喂给 MXU。</p>
+</div>
+<hr>
+<h2 id="02-从单卡到万卡-podtpu-互联网络iciocs-与-dcn"><span class="step-badge">02</span> 从单卡到万卡 Pod：TPU 互联网络（ICI、OCS 与 DCN）</h2>
+<p>单颗芯片再快，也装不下动辄千亿、万亿参数的大模型。TPU 真正的独门绝技，在于它把数千颗芯片连成一台巨型超级计算机的方式——<strong>片间直连网络 ICI（Inter-Chip Interconnects）</strong>。</p>
+<h3 id="2d-torus-vs-3d-torus不经过-cpu-的芯片直连">2D Torus vs 3D Torus：不经过 CPU 的芯片直连</h3>
+<p>在同一个 Pod 内，芯片之间<strong>不经过宿主机 CPU</strong>，而是用物理链路直接与最近邻握手相连，且边缘首尾回绕形成<strong>环面（Torus）</strong>：</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>2D Torus（面向推理：v5e / v6e Trillium）</h4>
+<ul>
+<li>每颗芯片直连 <strong>4 个最近邻</strong>（上下左右）。</li>
+<li>最大 Pod 为固定的 <strong><code>16×16</code>（256 芯片）</strong> 2D 环面，不含可重构光开关。</li>
+<li>只要某条轴长度达到 <strong>16</strong>，该轴就自动拥有环绕链路（例如 <code>8×16</code> 在长轴上有环绕，短轴没有）。</li>
+</ul>
+</div>
+<div class="compare-card"><h4>3D Torus（面向训练：v4p / v5p / TPU7x）</h4>
+<ul>
+<li>每颗芯片直连 <strong>6 个最近邻</strong>（三维空间的上下左右前后），提供更高的聚合通信带宽。</li>
+<li>以 <strong><code>4×4×4</code> 立方体</strong>为基本积木，通过可重构光学电路交换机（OCS）拼接成任意 $4n \times 4m \times 4k$ 拓扑。</li>
+<li><strong>TPU7x Superpod</strong> 最大可扩展至 <strong><code>9,216</code> 颗芯片</strong>！</li>
+</ul>
+</div>
+</div>
+<figure class="book-figure img-small"><img src="../../assets/img/ici-wraparound.png" alt="图：ICI 环绕链路（Wraparound Link）示意。将边缘节点首尾相连形成环面（Torus），可消除边界阻塞并大幅缩短通信跳数。" loading="lazy" /><figcaption><b>图：</b>ICI 环绕链路（Wraparound Link）示意。将边缘节点首尾相连形成环面（Torus），可消除边界阻塞并大幅缩短通信跳数。</figcaption></figure>
+<div class="formula-card"><header class="box-label">拓扑增益 · 环绕与扭曲环面如何加速通信</header>
+<ul>
+<li><strong>普通环面（Torus）</strong>：将长度为 $N$ 的轴上任意两节点间的最大跳数直接<strong>减半</strong>：</li>
+</ul>
+<p>\[\text{Max Hops}: \quad N \;\longrightarrow\; \frac{N}{2}\]</p>
+<ul>
+<li><strong>扭曲环面（Twisted Torus）</strong>：像莫比乌斯带（Möbius Strip）一样把环面边缘错位缠绕连接，进一步缩短节点间的<strong>平均通信跳数</strong>。</li>
+</ul>
+</div>
+<h3 id="ocs-可重构光交换机与小切片避坑指南">OCS 可重构光交换机与“小切片避坑指南”</h3>
+<p>在 TPU v4p / v5p / TPU7x 机架中，每 <code>4×4×4</code> 颗芯片构成一个完整立方体，立方体边界接入共享的<strong>光学电路交换机（Optical Circuit Switch，OCS）</strong><button type="button" class="fn-ref" data-fn="4" aria-label="注释 4">[4]</button><span class="fn-inline" id="fn-inline-4" hidden><strong>[注 4]</strong> OCS（可重构光学电路交换机）本质上是带宽与 ICI 完全相同的光学直连开关。它不仅能将多个 <code>4×4×4</code> 立方体动态拼装为任意 $4n \times 4m \times 4k$ 形状的 3D 拓扑，还能在集群扩容的同时保留首尾环绕链路（Wraparound Link），并支持动态绕开故障机柜。</span>（见<a href="https://arxiv.org/pdf/2208.10041">光学环绕链路论文</a>）。</p>
+<figure class="book-figure"><img src="../../assets/img/tpu-rack.png" alt="图：由多个 4×4×4 芯片立方体经由可重构光学环绕链路（OCS）组装而成的超大规模 3D Torus TPU Pod 机架。" loading="lazy" /><figcaption><b>图：</b>由多个 4×4×4 芯片立方体经由可重构光学环绕链路（OCS）组装而成的超大规模 3D Torus TPU Pod 机架。</figcaption></figure>
+<p>申请云上 TPU 切片（Slice）时，有一个极易踩坑的性能细节——<strong>并非所有小切片都带环绕链路！</strong></p>
+<ul>
+<li><strong>3D 训练芯片（v4p / v5p / TPU7x）</strong>：由于 OCS 只部署在完整 <code>4×4×4</code> 立方体的边界上，申请更小的切片（如 <code>2×2×1</code>、<code>2×2×2</code> 甚至 <code>2×2×4</code><button type="button" class="fn-ref" data-fn="5" aria-label="注释 5">[5]</button><span class="fn-inline" id="fn-inline-5" hidden><strong>[注 5]</strong> 特别提醒：<code>2×2×4</code> 拓扑在任何轴上都<strong>没有</strong>环绕连接，因为光学交换机仅位于完整的 <code>4×4×4</code> 立方体边界。而 2D 推理芯片（如 TPU v6e）不使用 OCS，因此其 <code>8×16</code> 切片在长度为 16 的长轴上<em>确实</em>具备环绕连接。</span>）<strong>没有任何环绕连接</strong>。失去环绕链路后，环形通信只能走单向折返，<strong>大多数集合通信耗时直接翻倍</strong>！只有 <code>4×4×4</code> 或 <code>4×4×8</code> 等完整立方体整数倍才享有完整环绕。</li>
+<li><strong>2D 推理芯片（v5e / v6e）</strong>：最大只能申请到 <code>16×16</code>，任何长度 <code>&lt; 16</code> 的维度都没有环绕连接。</li>
+</ul>
+<figure class="book-figure"><img src="../../assets/img/subslices.png" alt="图：不同规模 3D TPU 子切片（Sub-slice）示意。只有达到完整 4×4×4 立方体边界的维度，才能通过 OCS 获得环绕链路。" loading="lazy" /><figcaption><b>图：</b>不同规模 3D TPU 子切片（Sub-slice）示意。只有达到完整 4×4×4 立方体边界的维度，才能通过 OCS 获得环绕链路。</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/img/more-subslices.png" alt="图：2D Torus（如 TPU v5e / v6e）上的子切片示意。凡长度小于 16 的维度均无环绕连接，跨 Pod 扩展须依赖数据中心网络（DCN）。" loading="lazy" /><figcaption><b>图：</b>2D Torus（如 TPU v5e / v6e）上的子切片示意。凡长度小于 16 的维度均无环绕连接，跨 Pod 扩展须依赖数据中心网络（DCN）。</figcaption></figure>
+<h3 id="tpu-最近邻直连-vs-gpu-分层交换机">TPU 最近邻直连 vs GPU 分层交换机</h3>
+<p>这是 TPU 与 NVIDIA GPU 集群设计哲学最核心的分水岭（更多细节见<a href="../gpus#networking">GPU 网络章节</a>）：</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>TPU：最近邻直连（2D/3D Torus）</h4>
+<ul>
+<li><strong>通信路径</strong>：物理直连最近 4/6 个邻居，远距离通信须经中间芯片逐跳转发。</li>
+<li><strong>核心优势</strong>：<strong>无需昂贵的 NVLink/InfiniBand 交换机芯片</strong>，成本大幅降低、布线极简；每颗芯片的链路数和端口带宽是常数，可轻松平滑扩展至近万卡超大规模！</li>
+<li><strong>代价</strong>：算法与分片排布必须高度尊重物理拓扑（好在深度学习的集合通信极其规整）。</li>
+</ul>
+</div>
+<div class="compare-card"><h4>GPU：分层全互联交换机（Fat-Tree / NVSwitch）</h4>
+<ul>
+<li><strong>通信路径</strong>：单域内全互联（H100 为 8 卡，B200 NVL72 可达 72 卡），跨节点经 $O(\log N)$ 跳交换机近似实现<strong>任意点对点</strong>直达。</li>
+<li><strong>核心优势</strong>：任意两张卡间跳数极少，对不规则通信（如稀疏专家路由）更宽容。</li>
+<li><strong>代价</strong>：高基数光/电交换机造价高昂，规模扩大时网络成本与布线复杂度非线性攀升。</li>
+</ul>
+</div>
+</div>
+<h3 id="tpu7x-实测带宽层级与多切片训练multi-slice">TPU7x 实测带宽层级与多切片训练（Multi-slice）</h3>
+<p>就算 ICI 已经很快，它在带宽金字塔上仍远低于片内 HBM。以单颗 <a href="https://cloud.google.com/tpu/docs/tpu7x#system_architecture">TPU7x</a> 为例，感受一下数量级的落差：</p>
+<ul>
+<li><strong>HBM 带宽</strong>：<code>7.4e12</code> bytes/s（<code>7,380 GB/s</code>）—— <em>片内高速公路</em></li>
+<li><strong>ICI 总双向带宽</strong>：<code>1.2e12</code> bytes/s（<code>1,200 GB/s</code>，3 个轴向各 <code>400 GB/s</code>）<button type="button" class="fn-ref" data-fn="6" aria-label="注释 6">[6]</button><span class="fn-inline" id="fn-inline-6" hidden><strong>[注 6]</strong> TPU 的 ICI 实测有效带宽会随具体集合通信算子略有波动，日常屋顶线估算直接使用本节表格中的标称值即可，无需过度纠结细节。</span>—— <em>比 HBM 慢约 6 倍</em></li>
+<li><strong>DCN 出站带宽</strong>：<code>1.25e10</code> bytes/s（<code>12.5 GB/s</code>）—— <em>比 ICI 慢将近 100 倍！</em></li>
+</ul>
+<p>当我们需要突破单个 ICI 切片（Slice）的上限（例如跨多个 Pod 联合训练）时，就进入了<strong>多切片训练（Multi-slice Training）</strong>。不同切片之间通过标准的<strong>数据中心网络（DCN）</strong>相连。由于 DCN 是<strong>主机到主机（Host-to-Host）</strong>网络，一份张量要跨切片送达另一颗 TPU，必须经历一段漫长的接力：</p>
+<p>\[\text{源 TPU HBM} \xrightarrow{\text{PCIe}} \text{源 CPU 主机} \xrightarrow{\text{NIC 出站}} \text{DCN 网络} \xrightarrow{\text{NIC 入站}} \text{目标 CPU 主机} \xrightarrow{\text{PCIe}} \text{目标 TPU HBM}\]</p>
+<p>因此，在跨切片并行（如跨 Slice 做数据并行梯度同步）时，必须尽量压缩 DCN 通信量，并与计算高度重叠。</p>
+<hr>
+<h2 id="03-tpu-核心心法与全代际硬件规格速查"><span class="step-badge">03</span> TPU 核心心法与全代际硬件规格速查</h2>
+<p>在翻开规格表之前，先把下面这 <strong>6 条 TPU 性能铁律</strong> 装进工具箱：</p>
+<div class="intuition-box"><header class="box-label">六条必背的 TPU 系统心法</header>
+<ol>
+<li><strong>极简心智模型</strong>：把 TPU 看成一台矩阵乘法发动机，外接极快的 HBM、较快的 ICI 和较慢的 DCN。</li>
+<li><strong>带宽从快到慢排序</strong>：<strong>VMEM ≫ HBM ≫ ICI ≫ PCIe &gt; DCN</strong>（HBM 连核心与显存；ICI 连 4/6 个最近邻芯片；PCIe 连 CPU 主机与托盘；DCN 连不同 CPU 主机）。</li>
+<li><strong>最近邻逐跳转发</strong>：切片内无中央交换机，相距较远的芯片通信必须途经中间芯片逐跳接力。</li>
+<li><strong>维度对齐（Padding）铁律</strong>：为了填满 MXU 脉动阵列，<strong>权重矩阵的两个维度都必须填充（Pad）到 256 的倍数</strong>（TPU v6e 之前的代际为 <strong>128</strong> 的倍数；注意较小的那个轴同样会被自动补齐到 256，切忌设出像 <code>130</code> 这样白白浪费近半算力的维度！）。</li>
+<li><strong>低精度算力暴涨</strong>：TPU v6e 的 <code>int8</code> / <code>int4</code> 矩阵乘算力分别是 <code>bf16</code> 的 <strong>2 倍 / 4 倍</strong>；TPU7x 的 <code>fp8</code> 是 <code>bf16</code> 的 <strong>2 倍</strong>。但 VPU 向量运算仍跑在 <code>fp32</code> 或 <code>bf16</code>（v6e 之前仅支持 <code>fp32</code>）。</li>
+<li><strong>流量匹配带宽</strong>：防止通信拖垮 MXU 的终极准则——<strong>让每条通道上传输的数据量，严格与其带宽成正比</strong>。</li>
+</ol>
+</div>
+<h3 id="表-1各代-tpu-核心算力显存与-pod-规模速查">表 1：各代 TPU 核心算力、显存与 Pod 规模速查</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">型号</th>
+<th style="text-align:center">Pod 规模</th>
+<th style="text-align:center">单主机拓扑</th>
+<th style="text-align:center">单芯片 HBM 容量</th>
+<th style="text-align:center">单芯片 HBM 带宽 (bytes/s)</th>
+<th style="text-align:center">单芯片算力 (bf16 FLOPs/s)</th>
+<th style="text-align:center">单芯片算力 (int8/fp8 OPs/s)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><span class="nowrap-header">TPU v3</span></td>
+<td style="text-align:center">32x32</td>
+<td style="text-align:center">4x2</td>
+<td style="text-align:center">32GiB</td>
+<td style="text-align:center">9.0e11</td>
+<td style="text-align:center">1.4e14</td>
+<td style="text-align:center">1.4e14</td>
+</tr>
+<tr>
+<td style="text-align:left"><span class="nowrap-header">TPU v4p</span></td>
+<td style="text-align:center">16x16x16</td>
+<td style="text-align:center">2x2x1</td>
+<td style="text-align:center">32GiB</td>
+<td style="text-align:center">1.2e12</td>
+<td style="text-align:center">2.75e14</td>
+<td style="text-align:center">2.75e14</td>
+</tr>
+<tr>
+<td style="text-align:left"><span class="nowrap-header">TPU v5p</span></td>
+<td style="text-align:center">16x20x28</td>
+<td style="text-align:center">2x2x1</td>
+<td style="text-align:center">96GiB</td>
+<td style="text-align:center">2.8e12</td>
+<td style="text-align:center">4.59e14</td>
+<td style="text-align:center">9.18e14</td>
+</tr>
+<tr>
+<td style="text-align:left"><span class="nowrap-header">TPU v5e</span></td>
+<td style="text-align:center">16x16</td>
+<td style="text-align:center">4x2</td>
+<td style="text-align:center">16GiB</td>
+<td style="text-align:center">8.2e11</td>
+<td style="text-align:center">1.97e14</td>
+<td style="text-align:center">3.94e14</td>
+</tr>
+<tr>
+<td style="text-align:left"><span class="nowrap-header">TPU v6e</span></td>
+<td style="text-align:center">16x16</td>
+<td style="text-align:center">4x2</td>
+<td style="text-align:center">32GiB</td>
+<td style="text-align:center">1.6e12</td>
+<td style="text-align:center">9.20e14</td>
+<td style="text-align:center">1.84e15</td>
+</tr>
+<tr>
+<td style="text-align:left"><span class="nowrap-header">TPU7x</span></td>
+<td style="text-align:center">4x4x576</td>
+<td style="text-align:center">2x2x1</td>
+<td style="text-align:center">192GiB</td>
+<td style="text-align:center">7.4e12</td>
+<td style="text-align:center">2.31e15</td>
+<td style="text-align:center">4.61e15 (fp8)</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>注：“单主机拓扑（Host size）”表示单台 CPU 主机直连的 TPU 芯片排布（如 TPU v5e 为 <code>4x2</code> 共 8 颗芯片）。更多最新世代细节可参阅 <a href="https://docs.cloud.google.com/tpu/docs/tpu7x">TPU7x 官方文档</a>。</p>
+</blockquote>
+<h3 id="表-2各代-tpu-片间互联ici与主机跨切片带宽">表 2：各代 TPU 片间互联（ICI）与主机/跨切片带宽</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">型号</th>
+<th style="text-align:center">单链路单向 ICI 带宽 (one-way, bytes/s)</th>
+<th style="text-align:center">单链路双向 ICI 带宽 (bidi, bytes/s)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>TPU v3</strong></td>
+<td style="text-align:center">1.0e11</td>
+<td style="text-align:center">2.0e11</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TPU v4p</strong></td>
+<td style="text-align:center">4.5e10</td>
+<td style="text-align:center">9.0e10</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TPU v5p</strong></td>
+<td style="text-align:center">9.0e10</td>
+<td style="text-align:center">1.8e11</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TPU v5e</strong></td>
+<td style="text-align:center">4.5e10</td>
+<td style="text-align:center">9.0e10</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TPU v6e</strong></td>
+<td style="text-align:center">9.0e10</td>
+<td style="text-align:center">1.8e11</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TPU7x</strong></td>
+<td style="text-align:center">9.0e10</td>
+<td style="text-align:center">1.8e11</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>单向 vs 双向</strong>：单向（One-way）对应物理硬件定义；双向（Bidi）指单条链路双方向合计带宽（等价于沿有完整环绕的某一轴同时利用左右两条链路发出的总速率<button type="button" class="fn-ref" data-fn="7" aria-label="注释 7">[7]</button><span class="fn-inline" id="fn-inline-7" hidden><strong>[注 7]</strong> 所谓双向（Bidi / Bidirectional）带宽，既可以理解为单条链路双方向合计传输速率，也等价于在某条具备完整环绕的轴上，单颗 TPU 同时经由左右两条邻居链路向外发送的总速率（推理芯片需该轴长为 16，训练芯片 v*p 需为 4 的倍数）。在下一章推导环形集合通信公式时，双向带宽会高频出现。</span>）。</li>
+<li><strong>PCIe 带宽</strong>：通常约 <strong><code>1.6e10</code> bytes/s</strong> 每芯片（TPU v6e 为 <strong><code>3.2e10</code> bytes/s</strong>）。</li>
+<li><strong>DCN 带宽</strong>：通常约 <strong><code>6.25e9</code> bytes/s</strong> 每芯片（TPU v6e 和 TPU7x 为 <strong><code>12.5e9</code> bytes/s</strong>，TPU v5e 为 <strong><code>3.125e9</code> bytes/s</strong>）。</li>
+</ul>
+<p>拖动下面的交互计算器，亲手感受不同 TPU 代际与 Slice 规模下的聚合算力、显存总量与 Roofline 拐点：</p>
+<div class="interactive-widget" data-widget="tpu-mesh"></div>
+<hr>
+<h2 id="04-实战估算演练用硬件参数秒算-roofline"><span class="step-badge">04</span> 实战估算演练：用硬件参数秒算 Roofline</h2>
+<p>背下表格毫无意义，真正厉害的是用这几个数字在 30 秒内算出任何训练/推理任务的理论极限。先自己动笔算算看，再点击展开对照标准解答！</p>
+<p><strong>问题 1 [估算大语言模型采样延迟下界]：</strong> 假设你想对一个 <code>bf16</code> 精度、参数量为 <code>200B</code> 的大语言模型做采样推理，模型切分在 <code>32</code> 颗 <strong>TPU v6e</strong> 芯片上。将全部参数从 HBM 读进脉动阵列最少需要多长时间？<em>提示：查表 1 中的 TPU v6e 规格。</em></p>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><ol>
+<li><strong>总读取字节数</strong>：<code>2 bytes × 200e9 = 400e9</code> bytes，均匀分摊到 32 颗芯片上，每颗芯片需读取 <strong><code>12.5e9</code> bytes</strong>。</li>
+<li><strong>读取耗时</strong>：单颗 TPU v6e 的 HBM 带宽为 <code>1.6e12</code> bytes/s，因此加载耗时为：</li>
+</ol>
+<p>\[T_{\text{load}} = \frac{12.5 \times 10^9}{1.6 \times 10^{12}} \approx 7.8\text{ ms}\]</p>
+<p><strong>工程洞察</strong>：这个数字就是该模型单步解码延迟（TPOT）的<strong>物理下界</strong>！因为每生成一个 Token 都必须把全部模型权重从 HBM 扫一遍，单步耗时绝不可能低于 <code>7.8 ms</code>。在低 Batch Size 场景下，实测延迟往往非常贴近这个下界。</p>
+</div></details>
+<p><strong>问题 2 [TPU Pod 规模核算]：</strong> 考察一个完整的 <strong>TPU v5e Pod</strong>，它总共有多少台 CPU 主机？多少个 TensorCore？整个 Pod 的总 <code>bf16</code> FLOPs/s 和总 HBM 容量各是多少？请对一个完整的 <strong>TPU v5p Pod</strong> 重复上述计算。</p>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><ul>
+<li>
+<p><strong>完整 TPU v5e Pod（<code>16×16</code> = 256 芯片）</strong>：</p>
+<ul>
+<li><strong>CPU 主机数</strong>：单主机 <code>4×2 = 8</code> 芯片 $\Rightarrow 256 / 8 =$ <strong>32 台</strong>。</li>
+<li><strong>TensorCore 总数</strong>：每芯片 1 核 $\Rightarrow$ <strong>256 个核心</strong>。</li>
+<li><strong>总 bf16 算力</strong>：$256 \times 1.97 \times 10^{14} \approx$ <strong><code>5.1e16</code> FLOPs/s</strong>（51 PFLOPs/s）。</li>
+<li><strong>总 HBM 显存</strong>：$256 \times 16\text{ GiB} =$ <strong>4 TiB</strong>。</li>
+</ul>
+</li>
+<li>
+<p><strong>完整 TPU v5p Pod（<code>16×20×28</code> = 8,960 芯片）</strong>：</p>
+<ul>
+<li><strong>CPU 主机数</strong>：单主机 <code>2×2×1 = 4</code> 芯片 $\Rightarrow 8960 / 4 =$ <strong>2,240 台</strong>。</li>
+<li><strong>TensorCore 总数</strong>：每芯片 2 核 $\Rightarrow 8960 \times 2 =$ <strong>17,920 个核心</strong>。</li>
+<li><strong>总 bf16 算力</strong>：$8960 \times 4.59 \times 10^{14} \approx$ <strong><code>4.1e18</code> FLOPs/s</strong>（4.1 EFLOPs/s）。</li>
+<li><strong>总 HBM 显存</strong>：$8960 \times 96\text{ GiB} =$ <strong>840 TiB</strong>。</li>
+</ul>
+</li>
+</ul>
+</div></details>
+<p><strong>问题 3 [PCIe 场景下的算术强度阈值]：</strong> 假设你被迫把大权重矩阵 $A \in \text{bf16}[D, F]$ 与激活值 $x \in \text{bf16}[B, D]$ 放在主机 DRAM 中，通过 PCIe 送进单颗 <strong>TPU v6e</strong> 相乘。已知 $B \ll D$、$F = 4D$，且 PCIe 带宽按 <code>1.6e10</code> bytes/s 计。为了依然保持算力受限（FLOPs-bound），最小批量大小 $B$ 必须达到多少？</p>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><ol>
+<li><strong>计算耗时</strong>：总浮点运算量为 $2BDF$，单颗 TPU v6e 算力为 <code>9.2e14</code> FLOPs/s：</li>
+</ol>
+<p>\[T_{\text{math}} = \frac{2BDF}{9.2 \times 10^{14}}\]</p>
+<ol start="2">
+<li><strong>PCIe 搬运耗时</strong>：读入 $2DF + 2BD$ 字节并写回 $2BF$ 字节：</li>
+</ol>
+<p>\[T_{\text{comms}} = \frac{2(BD + DF + BF)}{1.6 \times 10^{10}}\]</p>
+<ol start="3">
+<li><strong>令 $T_{\text{math}} > T_{\text{comms}}$ 并代入 $B \ll D$、$F = 4D$</strong>（此时 $DF$ 项占主导）：</li>
+</ol>
+<p>\[\frac{8BD^2}{9.2 \times 10^{14}} > \frac{8D^2}{1.6 \times 10^{10}} \;\Longrightarrow\; B > \frac{9.2 \times 10^{14}}{1.6 \times 10^{10}} \simeq 57{,}500\]</p>
+<p><strong>震撼结论</strong>：要想盖住慢如蜗牛的 PCIe 权重搬运，Batch Size 必须飙到近 <strong>6 万</strong>！这也从侧面解释了为什么平时绝不能在推理或训练步中把权重留在 Host DRAM 里现取现算。</p>
+</div></details>
+<p><strong>问题 4 [通用矩阵乘法延迟分析：HBM vs VMEM]：</strong> 在单颗 <strong>TPU v5e</strong> 芯片上，将 <code>int8[16384, 4096]</code> 的权重矩阵与 <code>int8[B, 4096]</code> 的激活矩阵相乘（$B$ 未知）：</p>
+<ol>
+<li>作为 $B$ 的函数，这次矩阵乘法耗时多久？临界 $B$ 是多少？</li>
+<li>如果数据直接驻留在 <strong>VMEM</strong> 中运行（假设 VMEM 带宽是 HBM 的 22 倍），结果又如何？</li>
+</ol>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><p><strong>(1) 从 HBM 加载运行：</strong></p>
+<ul>
+<li><strong>计算耗时</strong>：总操作数 $2 \times 4096 \times 16384 \times B = 1.34 \times 10^8 B$，TPU v5e 的 <code>int8</code> 算力为 <code>3.94e14</code> OPs/s：
+$T_{\text{math}} = \frac{1.3 \times 10^8 \cdot B}{3.94 \times 10^{14}}$ 秒。</li>
+<li><strong>访存耗时</strong>：读入 $16384 \times 4096 + 4096 B$ 字节，写回 $16384 B$ 字节，TPU v5e HBM 带宽 <code>8.2e11</code> B/s：
+$T_{\text{comms}} = \frac{6.7 \times 10^7 + 2 \times 10^4 \cdot B}{8.2 \times 10^{11}}$ 秒。</li>
+<li><strong>总耗时（完全重叠下）</strong>：</li>
+</ul>
+<p>\[T_{\text{total}} = \max\{T_{\text{math}}, T_{\text{comms}}\} = \max\left\{\frac{1.3 \times 10^{8} \cdot B}{3.94 \times 10^{14}},\; \frac{6.7 \times 10^{7} + 2 \times 10^{4} \cdot B}{8.2 \times 10^{11}}\right\}\]</p>
+<p>解不等式 $T_{\text{comms}} < T_{\text{math}}$ 得 <strong><code>B &gt; 267</code></strong> 进入算力受限区。（比<a href="../roofline">第 1 节</a>的简化估算 <code>240</code> 略大，因为这里精确计入了激活值读写开销。）</p>
+<p><strong>(2) 直接在 VMEM 中运行：</strong>
+将通信分母从 <code>8.2e11</code> 提升 22 倍至 <code>1.80e13</code> B/s，临界批量直接骤降至 <strong><code>B &gt; 11</code></strong>！考虑到工程上无法把 100% VMEM 带宽独享给权重加载，实际拐点大约在 <strong><code>B ≈ 20</code></strong>。</p>
+</div></details>
+<p><strong>问题 5 [ICI 带宽与跳数延迟]：</strong> 在一个 <code>4×4</code> 的 <strong>TPU v5e</strong> 切片上，将张量 <code>bf16[8, 128, 8192]</code> 从角落的 <code>TPU{0,0}</code> 发送到对角的 <code>TPU{3,3}</code>。已知单跳延迟为 $1\,\mu\text{s}$：</p>
+<ol>
+<li>第一个字节最快多久到达？</li>
+<li>整个张量传输完成总耗时多久？</li>
+</ol>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><ol>
+<li><strong>拓扑与链路判断</strong>：TPU v5e 是 2D 拓扑，<code>4×4</code> 切片两轴长度都小于 16，因此<strong>没有环绕链路</strong>。角落芯片 <code>TPU{0,0}</code> 有 <strong>2 个发送端口</strong>（向右、向下），对角 <code>TPU{3,3}</code> 同样有 <strong>2 个接收端口</strong>。</li>
+<li><strong>首字节到达时间（Latency）</strong>：无环绕时，从 $(0,0)$ 到 $(3,3)$ 的曼哈顿距离为 $(3-0)+(3-0) = 6$ 跳，故首字节耗时 <strong><code>6 µs</code></strong>。</li>
+<li><strong>带宽传输耗时</strong>：总字节数为 <code>2 × 8 × 128 × 8192 = 1.68e7</code> bytes（约 <code>1.7e7</code> bytes）。两条路径并行（一半向右、一半向下），单向有效聚合带宽为 <code>2 × 4.5e10 = 9.0e10</code> bytes/s，带宽耗时为 <code>1.7e7 / 9e10 ≈ 188 µs</code>。</li>
+<li><strong>总耗时</strong>：最后一个字节发完后仍需跨过 6 跳，因此总时间为 <strong><code>188 + 6 = 194 µs</code></strong>（带宽项与延迟项相加，此时带宽项占绝对主导）。</li>
+</ol>
+</div></details>
+<p><strong>问题 6 [综合挑战题 · 全链路四级带宽大考]：</strong> 设有一个巨型矩阵 $\mathbf{A} \in \text{int8}[128\times 1024,\, 128\times 1024]$，均匀分片存放在 <code>4×4</code> <strong>TPU v5e</strong> 切片各芯片对应的主机 DRAM 中。现在你要把完整矩阵汇聚到 <code>TPU{0,0}</code>，并与向量 <code>bf16[8, 128 * 1024]</code> 相乘。整个端到端过程耗时多久？</p>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><p><strong>第一步：选定数据搬运路线！</strong>
+矩阵总大小约 <code>16 GB</code>。TPU v5e 单主机管理 <code>4×2 = 8</code> 颗芯片，因此 <code>4×4</code> 切片包含 <strong>2 台 CPU 主机</strong>，每台主机各存 <code>8 GB</code>。两条候选路线：</p>
+<ul>
+<li>❌ 路线 A：先走 DCN 汇到主机 0，再走 PCIe 进 <code>TPU{0,0}</code> —— DCN 慢且浪费并行度！</li>
+<li>✅ 路线 B：<strong>16 条 PCIe 链路并发加载</strong>各自 <code>1 GB</code> 分片到 16 颗 TPU，再通过 <strong>ICI 汇聚</strong>到 <code>TPU{0,0}</code>，最后本地 HBM 读入 MXU 相乘！</li>
+</ul>
+<figure class="book-figure img-small"><img src="../../assets/img/challenge-problem.png" alt="图：4×4 TPU v5e 切片的物理连接示意。跨主机芯片之间依然由高速 ICI 直连；为简洁起见图中仅画了一条 PCIe 链路，实际每颗芯片都有独立的 PCIe 直连各自 CPU 主机。" loading="lazy" /><figcaption><b>图：</b>4×4 TPU v5e 切片的物理连接示意。跨主机芯片之间依然由高速 ICI 直连；为简洁起见图中仅画了一条 PCIe 链路，实际每颗芯片都有独立的 PCIe 直连各自 CPU 主机。</figcaption></figure>
+<p><strong>第二步：逐段拆解四级耗时：</strong></p>
+<ol>
+<li>
+<p><strong>PCIe 并行加载</strong>：16 条 PCIe 链路同时传输总共 <code>16 GB</code>（每链路 <code>1 GB</code>，带宽 <code>1.6e10</code> B/s）：</p>
+<p>\[T_{\text{PCIe}} = \frac{10^9}{1.6 \times 10^{10}} \approx \mathbf{63\text{ ms}}\]</p>
+</li>
+<li>
+<p><strong>ICI 汇聚到 <code>TPU{0,0}</code></strong>：<code>TPU{0,0}</code> 位于无环绕 2D 网格的角落，只有 <strong>2 条</strong>入站 ICI 链路（每条单向 <code>4.5e10</code> B/s），需接收来自其余 15 颗芯片的 <code>15 GB</code> 数据：</p>
+<p>\[T_{\text{ICI}} \ge \frac{15 \times 10^9}{2 \times 4.5 \times 10^{10}} \approx \mathbf{167\text{ ms}}\]</p>
+<p>（由于流量高度不对称，实际可能略慢，但通常在 2 倍以内；第 3 节会看到完整 AllGather 耗时也差不多是这个量级。）</p>
+</li>
+<li>
+<p><strong>HBM → MXU 加载</strong>：读入 <code>16 GB</code> 权重（激活向量仅 <code>2 MB</code> 可忽略），HBM 带宽 <code>8.2e11</code> B/s：</p>
+<p>\[T_{\text{HBM}} = \frac{16 \times 10^9}{8.2 \times 10^{11}} \approx \mathbf{20\text{ ms}}\]</p>
+</li>
+<li>
+<p><strong>MXU 矩阵乘计算</strong>：总计算量为：</p>
+<p>\[2 \times 8 \times (128 \times 1024)^2 \approx 2.7 \times 10^{11}\text{ FLOPs}\]</p>
+<p>单芯片 <code>bf16</code> 算力 <code>1.97e14</code> FLOPs/s，故计算耗时仅 <strong><code>1.4 ms</code></strong>！</p>
+</li>
+</ol>
+<p><strong>第三步：汇总流水线瓶颈</strong>
+所有阶段串行累加是上界（约 <code>251 ms</code>）；但在 TPU 深度流水线重叠下，最慢的 <strong>ICI 汇聚（<code>167 ms</code>）</strong> 决定下界。考虑到不完美重叠，实际总耗时大概率落在 <strong><code>~200 ms</code></strong> 左右。</p>
+</div></details>
+<h3 class="next-section">第 2 部分主干到此完成！准备好把大矩阵拆到多颗 TPU 上高效并行了吗？直接进入 <a href="../sharding">第 3 部分：分片矩阵及其乘法</a>，或继续下翻深度拆解 TPU 微架构与脉动阵列！</h3>
+<hr>
+<h2 id="05-深度附录芯片底层微架构与脉动阵列"><span class="step-badge">05</span> 深度附录：芯片底层微架构与脉动阵列</h2>
+<h3 id="appendix-a-more-on-tpu-internals">附录 A：深入了解 TPU 内部架构</h3>
+<p>下面我们掀开 TensorCore 的顶盖，看看 VPU、向量寄存器与标量控制核是如何协同工作的（除非特别注明，以下规格均以 <strong>TPU7x</strong> 为准）。</p>
+<h4>1. VPU（向量处理单元）与 VREG（向量寄存器）</h4>
+<p>VPU 是 TPU 的通用向量算术核心，由一个<strong>二维 SIMD 向量引擎</strong>和一组紧贴计算的<strong>向量寄存器（VREGs）</strong>构成：</p>
+<ul>
+<li><strong>VREG 规格与带宽约束</strong>：
+<ul>
+<li>每个 TPU7x 核心拥有 <strong>64 个</strong> 32 位 VREG（TPU v4 为 32 个），形状与 VPU 对齐为 <code>(8, 128)</code>，单核总容量为 <code>64 × 8 × 128 × 4 = 256 kB</code>（双核芯片翻倍）。</li>
+<li><strong>读写端口上限</strong>：TPU7x 每周期最多从 VMEM 读 3 个、写 2 个 VREG，但<strong>总操作数不得超过 4</strong>，因此只允许 <code>3 读 + 1 写</code> 或 <code>2 读 + 2 写</code>。</li>
+<li><strong>数据打包（Packing）</strong>：<code>float32</code> 场景下每个 32 位字存 1 个元素；低精度（如 <code>bf16</code>）可将多个元素<strong>打包</strong>塞进同一个 32 位字，大幅提升 VMEM/VREG 利用率。</li>
+</ul>
+</li>
+<li><strong>VPU 二维阵列 <code>(8, 128)</code></strong>：
+<ul>
+<li>长度为 <code>128</code> 的轴叫<strong>通道轴（Lane Axis）</strong>，长度为 <code>8</code> 的轴叫<strong>子通道轴（Sublane Axis）</strong>。</li>
+<li>在 TPU7x 上，每个 <code>(lane, sublane)</code> 网格点都塞进了 <strong>4 个独立浮点 ALU</strong>！每个 ALU 单周期即可发射大多数算术指令（延迟 2 周期）。一条典型指令形如 <code>{v2 = vadd.8x128.f32 v0, v1}</code>。</li>
+<li>所有通道与子通道严格按 <strong>SIMD</strong> 执行同一条指令流，但那 4 个 ALU 可以各自干不同活（例如同一周期并行执行 1 条 <code>vadd</code> + 1 条 <code>vsub</code>）。TPU v6e 和 TPU7x 还支持直接对打包的 <code>bf16</code> VREG 做逐元素算术。</li>
+</ul>
+</li>
+</ul>
+<p><strong>随堂小测 [计算 VPU 吞吐量]：</strong> 已知 TPU7x 主频约 <code>2.2 GHz</code>，结合上述结构算出单核 VPU 的峰值向量算力（FLOPs/s），并与同核心的 MXU 算力比一比！</p>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><p>每个时钟周期，单核在 <code>8 × 128</code> 个位置上可并行驱动 <strong>4 个</strong> ALU：</p>
+<ul>
+<li><strong><code>float32</code> 峰值</strong>：<code>8 × 128 × 4 × 2.2e9 ≈ 9.0e12 FLOPs/s</code>（9 TFLOPs/s）。</li>
+<li><strong><code>bfloat16</code> 峰值</strong>：因打包后单 VREG 元素数翻倍，达 <strong><code>1.8e13 FLOPs/s</code></strong>（18 TFLOPs/s）。</li>
+</ul>
+<p><strong>残酷对比</strong>：单核 MXU 的 <code>bf16</code> 算力高达 <code>1.15e15</code>（约 <code>1.2e15</code>）FLOPs/s——<strong>VPU 比 MXU 慢了整整约 64 倍</strong>！这就是为什么大模型里哪怕计算量看似很小的 LayerNorm、Softmax 或逐元素操作，一旦写得不好也很容易把 VPU 跑满拖累全局。</p>
+</div></details>
+<h4>2. 归约（Reduction）与 GPU 类比</h4>
+<div class="compare-grid">
+<div class="compare-card"><h4>沿 Sublane（长度 8）归约：极快！</h4>
+<p>VPU 支持<strong>通道内混洗（Intra-lane Shuffle）</strong>，仅需 ~1 个周期就能沿长度 8 的轴循环移位。依次移位 4、2、1 位加三次 <code>vadd</code>，瞬间完成归约！</p>
+</div>
+<div class="compare-card"><h4>跨 Lane（长度 128）归约：昂贵！</h4>
+<p>跨通道通信必须动用独立的 <strong>XLU（Cross Lane Unit，跨通道单元）</strong>，速度较慢且硬件开销显著更高。</p>
+</div>
+</div>
+<blockquote>
+<p><strong>给 NVIDIA GPU 读者的精准映射</strong>（详见 <a href="../gpus">GPU 章节</a>）：</p>
+<ul>
+<li>VPU 中的单个 ALU $\approx$ GPU 中的一个 <strong>CUDA Core</strong>；</li>
+<li>单个 VPU 通道（Lane）$\approx$ 一个 <strong>Warp 调度器（Warp Scheduler）</strong>（一组 32 个同步执行 SIMD 的 CUDA Core）；</li>
+<li>通道内归约轻松自如（类似 Warp Shuffle），但跨通道交换数据就像跨 Warp 通信，必须绕道 VMEM / XLU / SMEM，代价高得多。</li>
+</ul>
+</blockquote>
+<h4>3. 标量核心（Scalar Core）：以一敌万的大脑</h4>
+<p>标量核心是单线程控制单元，负责取指派发、发起 HBM ↔ VMEM DMA 请求以及处理标量元数据。因为它是<strong>单线程</strong>的，每核心每周期最多只能发起 <strong>1 条 DMA 请求</strong>。</p>
+<p>看看这个惊人的杠杆比：<strong>区区 1 个标量核心，同时调度着 4,096 个 VPU ALU + 2 个 MXU + 2 个 XLU + 多个 DMA 引擎！</strong> 极致的“算力 / 控制逻辑”占比，正是 TPU 超高能效比的秘密武器，代价则是它不擅长处理复杂的数据依赖分支与不规则动态向量化。</p>
+<hr>
+<h3 id="appendix-b-how-does-a-systolic-array-work">附录 B：脉动阵列（Systolic Array）是如何工作的？</h3>
+<p>MXU 为什么能每秒狂飙数百万亿次乘加，还不把片上内存带宽撑爆？秘诀全在<strong>脉动阵列（Systolic Array）</strong>——数据像血液随着心脏节拍一样，在二维 ALU 网格里逐拍接力泵送，<strong>读进一次，复用上百次</strong>！</p>
+<p>先点击下面的交互步进器，一拍一拍观察 <strong>4×4 权重驻留脉动阵列</strong> 的对角线计算波前（Wavefront）：</p>
+<div class="interactive-widget" data-widget="systolic-sim"></div>
+<h4>真实规模与吞吐公式</h4>
+<ul>
+<li>TPU MXU 的真实核心是一个 <strong><code>256×256</code>（= 65,536 个乘加 ALU）</strong> 的二维网格（TPU v6e 之前为 <code>128×128</code>）。</li>
+<li>当流水线完全填满后，它每 <strong><code>4</code> 个时钟周期</strong><button type="button" class="fn-ref" data-fn="8" aria-label="注释 8">[8]</button><span class="fn-inline" id="fn-inline-8" hidden><strong>[注 8]</strong> MXU 可以每 4 个周期加载 8 行 <code>f32</code> 输入并自动转为 <code>bf16</code>，或每 8 个周期加载 16 行 <code>bf16</code> 输入。无论哪种模式，平均吞吐都是每 4 个周期吃进 8 行 <code>bf16</code> 输入。</span>（v6e 之前为每 8 个周期）就能吐出一次完整的块状矩阵乘法<button type="button" class="fn-ref" data-fn="9" aria-label="注释 9">[9]</button><span class="fn-inline" id="fn-inline-9" hidden><strong>[注 9]</strong> 记法说明：将一个 <code>8×256</code> 的 bfloat16 矩阵与一个 <code>256×256</code> 的 bfloat16 矩阵相乘，并将累加结果以 float32 精度存入 <code>8×256</code> 输出矩阵。</span>：</li>
+</ul>
+<p>\[\text{bf16}[8, 256] \;@\;\text{bf16}[256, 256] \;\longrightarrow\; \text{f32}[8, 256]\]</p>
+<ul>
+<li><strong>数据流向</strong>：权重矩阵 $\mathbf{W}$（<code>256×256</code>，右操作数 RHS）自顶向下预先注入网格；激活值 $\mathbf{X}$（<code>8×256</code>，左操作数 LHS）从左侧错峰流向右方。每一拍，每个网格点把重叠的绿色（激活）与蓝色（权重）相乘，加上从上方传下来的部分和（Residual），再把新累加和传给正下方邻居。</li>
+</ul>
+<p>下面四组经典动画与示意图，帮你把流水线的每一个瞬间彻底看穿：</p>
+<figure class="book-figure"><img src="../../assets/img/systolic-array.gif" alt="图 1：权重（蓝色 RHS）先沿对角线载入，随后激活（绿色 LHS）错峰从左侧流入。每帧所有重叠单元同时执行乘加，并将部分和向下传递一格。" loading="lazy" /><figcaption><b>图 1：</b>权重（蓝色 RHS）先沿对角线载入，随后激活（绿色 LHS）错峰从左侧流入。每帧所有重叠单元同时执行乘加，并将部分和向下传递一格。</figcaption></figure>
+<figure class="book-figure img-small"><img src="../../assets/img/systolic-array2.gif" alt="图 2：更完整的运行动画——可以看到累加完毕的输出矩阵元素如何源源不断地从阵列底部流式吐出。" loading="lazy" /><figcaption><b>图 2：</b>更完整的运行动画——可以看到累加完毕的输出矩阵元素如何源源不断地从阵列底部流式吐出。</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/img/systolic-array-pipelining.png" alt="图 3：连续多个 RHS 与 LHS 分块之间的无缝流水线衔接。熬过最开头的初始流水线气泡（Pipeline Bubble）后，后续矩阵块无缝接棒，算力利用率拉满。" loading="lazy" /><figcaption><b>图 3：</b>连续多个 RHS 与 LHS 分块之间的无缝流水线衔接。熬过最开头的初始流水线气泡（Pipeline Bubble）后，后续矩阵块无缝接棒，算力利用率拉满。</figcaption></figure>
+<figure class="book-figure img-small"><img src="../../assets/img/systolic-array-bad.gif" alt="图 4：一个简化的 bf16[2, 3] × bf16[3, 3] 旋转视角动画（此处结果改为向右流出），有助于从另一角度直观体会输入与累加和的错峰节拍。" loading="lazy" /><figcaption><b>图 4：</b>一个简化的 <code>bf16[2, 3] × bf16[3, 3]</code> 旋转视角动画（此处结果改为向右流出），有助于从另一角度直观体会输入与累加和的错峰节拍。</figcaption></figure>
+<p class="takeaway"><strong>多 MXU 分块铁律：</strong>尽管流水线能把初始气泡摊薄到忽略不计，但矩阵维度仍必须大于 MXU 阵列尺寸（<code>256×256</code> 或旧代 <code>128×128</code>）。自 TPU v3 起，每个核心往往拥有多个 MXU（<strong>TPU v3 / v6e / TPU7x 为 2 个；TPU v4 / v5 为 4 个</strong>），因此分块（Tiling）尺寸应大于 <code>256（旧代 128）× MXU 数量</code>，才能让所有脉动阵列火力全开！</p>
+<p>想看更多生动动画？推荐两份极佳的延伸视觉资料：</p>
+<ul>
+<li><a href="https://www.youtube.com/watch?v=sJltBQ4MOHA">YouTube：脉动阵列三维运行动画演示</a></li>
+<li><a href="https://fleetwood.dev/posts/domain-specific-architectures#google-tpu">博客：Domain-Specific Architectures — Google TPU 固定权重脉动阵列图解</a></li>
+</ul>
+
+      </article>
+
+      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1">正是 $O(n^3)$ 算力与 $O(n^2)$ 访存的悬殊比例，让 TPU 脉动阵列极易冲进算力受限（Compute-Bound）区，而不必像通用标量处理器那样被内存带宽死死卡住脖子。</li><li id="fn-2">工程上常用 <strong>VMEM 预取（Prefetching）</strong> 技巧：例如在 Transformer 执行 Attention 时，提前把接下来的 FFN 权重悄悄加载进 VMEM。只要分片后权重够小，就能把原本受限于显存带宽的权重读取开销完全藏在计算背后。</li><li id="fn-3">在 Cloud TPU VM 环境下，每个托盘作为一台独立虚拟机（VM）暴露出来，因此单台 VM 上可见的依然是 4 个核心。</li><li id="fn-4">OCS（可重构光学电路交换机）本质上是带宽与 ICI 完全相同的光学直连开关。它不仅能将多个 <code>4×4×4</code> 立方体动态拼装为任意 $4n \times 4m \times 4k$ 形状的 3D 拓扑，还能在集群扩容的同时保留首尾环绕链路（Wraparound Link），并支持动态绕开故障机柜。</li><li id="fn-5">特别提醒：<code>2×2×4</code> 拓扑在任何轴上都<strong>没有</strong>环绕连接，因为光学交换机仅位于完整的 <code>4×4×4</code> 立方体边界。而 2D 推理芯片（如 TPU v6e）不使用 OCS，因此其 <code>8×16</code> 切片在长度为 16 的长轴上<em>确实</em>具备环绕连接。</li><li id="fn-6">TPU 的 ICI 实测有效带宽会随具体集合通信算子略有波动，日常屋顶线估算直接使用本节表格中的标称值即可，无需过度纠结细节。</li><li id="fn-7">所谓双向（Bidi / Bidirectional）带宽，既可以理解为单条链路双方向合计传输速率，也等价于在某条具备完整环绕的轴上，单颗 TPU 同时经由左右两条邻居链路向外发送的总速率（推理芯片需该轴长为 16，训练芯片 v*p 需为 4 的倍数）。在下一章推导环形集合通信公式时，双向带宽会高频出现。</li><li id="fn-8">MXU 可以每 4 个周期加载 8 行 <code>f32</code> 输入并自动转为 <code>bf16</code>，或每 8 个周期加载 16 行 <code>bf16</code> 输入。无论哪种模式，平均吞吐都是每 4 个周期吃进 8 行 <code>bf16</code> 输入。</li><li id="fn-9">记法说明：将一个 <code>8×256</code> 的 bfloat16 矩阵与一个 <code>256×256</code> 的 bfloat16 矩阵相乘，并将累加结果以 float32 精度存入 <code>8×256</code> 输出矩阵。</li></ol></section>
+      <section class="endnotes-section" id="references"><h2>参考文献（References）</h2><ol><li id="ref-tpu_paper">Jouppi, Norman P and Kurian, George and Li, Sheng and Ma, Peter and Nagarajan, Rahul and Nai, Lifeng and Patil, Nishant and Subramanian, Suvinay and Swing, Andy and Towles, Brian and Young, Cliff and Zhou, Xiang and Zhou, Zongwei and Patterson, David. (2023). <strong>TPU v4: An optically reconfigurable supercomputer for machine learning with hardware support for embeddings</strong>. arXiv [cs.AR]</li></ol></section>
+      
+    <nav class="chapter-pager" aria-label="章节导航">
+      <a class="pager-card prev" href="../roofline/"><span class="pager-dir">← 上一章 (Part 1)</span><span class="pager-title">屋顶线 Roofline</span></a>
+      <a class="pager-card next" href="../sharding/"><span class="pager-dir">下一章 (Part 3) →</span><span class="pager-title">分片矩阵乘法</span></a>
+    </nav>
+  
+    </main>
+
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#01-单颗-tpu-芯片长什么样">01 单颗 TPU 芯片长什么样？</a></li><li class="toc-h3"><a href="#tensorcore-内部三大件-hbm">TensorCore 内部三大件 + HBM</a></li><li class="toc-h3"><a href="#流水线重叠pipelining永不让-mxu-空转">流水线重叠（Pipelining）：永不让 MXU 空转</a></li><li class="toc-h3"><a href="#vmem-带来的算术强度红利">VMEM 带来的“算术强度红利”</a></li><li class="toc-h3"><a href="#单芯片多核megacore与托盘-cpu-主机pcie">单芯片多核（MegaCore）与托盘 / CPU 主机（PCIe）</a></li><li class="toc-h2"><a href="#02-从单卡到万卡-podtpu-互联网络iciocs-与-dcn">02 从单卡到万卡 Pod：TPU 互联网络（ICI、OCS 与 DCN）</a></li><li class="toc-h3"><a href="#2d-torus-vs-3d-torus不经过-cpu-的芯片直连">2D Torus vs 3D Torus：不经过 CPU 的芯片直连</a></li><li class="toc-h3"><a href="#ocs-可重构光交换机与小切片避坑指南">OCS 可重构光交换机与“小切片避坑指南”</a></li><li class="toc-h3"><a href="#tpu-最近邻直连-vs-gpu-分层交换机">TPU 最近邻直连 vs GPU 分层交换机</a></li><li class="toc-h3"><a href="#tpu7x-实测带宽层级与多切片训练multi-slice">TPU7x 实测带宽层级与多切片训练（Multi-slice）</a></li><li class="toc-h2"><a href="#03-tpu-核心心法与全代际硬件规格速查">03 TPU 核心心法与全代际硬件规格速查</a></li><li class="toc-h3"><a href="#表-1各代-tpu-核心算力显存与-pod-规模速查">表 1：各代 TPU 核心算力、显存与 Pod 规模速查</a></li><li class="toc-h3"><a href="#表-2各代-tpu-片间互联ici与主机跨切片带宽">表 2：各代 TPU 片间互联（ICI）与主机/跨切片带宽</a></li><li class="toc-h2"><a href="#04-实战估算演练用硬件参数秒算-roofline">04 实战估算演练：用硬件参数秒算 Roofline</a></li><li class="toc-h2"><a href="#05-深度附录芯片底层微架构与脉动阵列">05 深度附录：芯片底层微架构与脉动阵列</a></li><li class="toc-h3"><a href="#appendix-a-more-on-tpu-internals">附录 A：深入了解 TPU 内部架构</a></li><li class="toc-h3"><a href="#appendix-b-how-does-a-systolic-array-work">附录 B：脉动阵列（Systolic Array）是如何工作的？</a></li></ul></aside>
+  </div>
+
+  <div class="lightbox" id="imgLightbox" hidden>
+    <img id="lightboxImg" src="" alt="" />
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+  <script src="../../assets/guide-widgets.js"></script>
+</body>
+</html>

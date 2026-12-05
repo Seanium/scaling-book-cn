@@ -1,38 +1,22 @@
-# 如何扩展你的模型（How To Scale Your Model · 中文交互精读版）
+# 如何扩展你的模型（How To Scale Your Model · 双版本中文交互精读站）
 
-在线阅读（GitHub Pages）：**[https://seanium.github.io/scaling-book-cn/](https://seanium.github.io/scaling-book-cn/)**
+本项目是 Google DeepMind 开源经典教材 [**How To Scale Your Model**](https://jax-ml.github.io/scaling-book/)（Austin et al., 2025）的**双版本中文学习网站**，顶部导航栏支持在任意章节一键切换：
 
-本项目是 Google DeepMind 开源经典教材 [**How To Scale Your Model**](https://jax-ml.github.io/scaling-book/)（Austin et al., 2025）的**全书完整中文易读与交互增强版**。
-
-## 特性亮点
-
-- **全 13 章 100% 完整保留**：涵盖 Part 0（首页导言）至 Part 12（GPU 深度解析），不删减任何章节、段落、公式、数据表格、代码与课后习题。
-- **原书全部视觉资产完整收录**：
-  - 100 张高清插图与通信动画 GIF（`assets/img/`、`assets/gpu/`），支持点击放大预览
-  - 3 张原书 Plotly 交互式图表（`assets/plotly/`）
-  - 466+ 个 LaTeX 公式（MathJax 3 完整渲染）
-  - 75 条可点击行内展开注释（Footnotes）与 17 处 BibTeX 参考文献引用
-  - 99 道可折叠互动习题解析（Pop Quiz & Worked Problems）
-- **11 个原创交互式学习模拟器**：
-  - 全书知识依赖路线图（Part 0）
-  - 计算与通信重叠时间轴、双带宽对数/线性屋顶线、Matmul 精确 vs 近似模拟器、2 卡网络切分模拟器（Part 1）
-  - TPU 代际规格与 Slice 算力/带宽计算器（Part 2）
-  - 集合通信（AllGather / ReduceScatter / AllReduce / AllToAll）代价模拟器（Part 3）
-  - Transformer 参数量、FLOPs 与 KV Cache 计算器（Part 4）
-  - 训练并行策略（DP / FSDP / TP / 混合）显存与通信对比器（Part 5 & 6）
-  - LLaMA 3-70B 推理延迟（TPOT）与吞吐模拟器（Part 7 & 8）
-  - JAX `NamedSharding` 2×4 Mesh 分片可视化器（Part 10）
-  - NVIDIA GPU vs Google TPU 屋顶线指标对比器（Part 12）
-- **现代阅读体验**：深色/浅色主题切换、三栏响应式排版（全书目录 + 正文 + 页内 TOC）、阅读进度条与代码一键复制。
+- ✨ **交互精学版（推荐入门与精读）**：**[https://seanium.github.io/scaling-book-cn/guide/](https://seanium.github.io/scaling-book-cn/guide/)**
+  - 重构为高信噪比、卡片分层、步进编号（`01`–`08`）的现代可视化教材，少啰嗦、直击本质；
+  - 完整保留原书全部插图/动画 GIF、Plotly 图表、核心数据表与课后习题，并**逐行展开原书跳过的关键公式推导**；
+  - 嵌入 **28 个章节定制交互式模拟器**（屋顶线双带宽/对数-线性切换、4×4 脉动阵列时钟步进、4 种分片矩阵乘判定器、GQA & FlashAttention 访存模拟、FSDP×TP 最优配比与流水线气泡、LLaMA 3 训练工期规划、Prefill vs Decode 对比、XProf Trace 诊断实验室、JAX 三种分片范式、NVIDIA NVLink/SHARP 集群对比、全书公式闪卡自测等）。
+- 📖 **完整逐字译文版（对照原书逐段精译）**：**[https://seanium.github.io/scaling-book-cn/](https://seanium.github.io/scaling-book-cn/)**
+  - 完整保留 Part 0 至 Part 12 全部 13 章原文段落、100 张原图/动画、3 张 Plotly 交互图、99 道折叠习题、75 条注释与 17 处 BibTeX 参考文献。
 
 ## 本地构建与校验
 
 ```bash
 npm install
-npm run audit   # 校验全部 13 章与上游原书的图表/公式/习题/注释 100% 对齐
-npm run build   # 构建完整静态站点至 docs/
+npm run audit   # 校验完整译文版 13 章与上游原书 100% 对齐
+npm run build   # 一键构建双版本共 26 页静态站点至 docs/
 ```
 
 ## 原著与许可
 
-原著版权归 Google DeepMind（Jacob Austin, Sholto Douglas, Roy Frostig, Anselm Levskaya, Charlie Chen, Sharad Vikram, Federico Lebron, Peter Choy, Vinay Ramasesh, Albert Webson, Reiner Pope）所有，原仓库见 [jax-ml/scaling-book](https://github.com/jax-ml/scaling-book)。
+原著版权归 Google DeepMind（Jacob Austin 等人）所有，原仓库见 [jax-ml/scaling-book](https://github.com/jax-ml/scaling-book)。

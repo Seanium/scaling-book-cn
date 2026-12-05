@@ -5,6 +5,7 @@ import hljs from 'highlight.js';
 
 const ROOT = process.cwd();
 const CONTENT_DIR = path.join(ROOT, 'content');
+const GUIDE_DIR = path.join(ROOT, 'content-guide');
 const SRC_DIR = path.join(ROOT, 'site-src');
 const OUT_DIR = path.join(ROOT, 'docs');
 const BIB_PATH = path.join(OUT_DIR, 'assets', 'bibliography', 'main.bib');
@@ -272,13 +273,51 @@ function processChapterContent(rawBody, assetPrefix, bibMap, mdEngine) {
     return `<button type="button" class="fn-ref" data-fn="${idx}" aria-label="注释 ${idx}">[${idx}]</button><span class="fn-inline" id="fn-inline-${idx}" hidden><strong>[注 ${idx}]</strong> ${rendered}</span>`;
   });
 
-  // 5b. Render kramdown `markdown=1` HTML containers everywhere (including inside {% details %})
-  text = text.replace(/<(p|h[1-6]|div)\s+markdown=(?:"1"|'1'|1)([^>]*)>([\s\S]*?)<\/\1>/gi, (_, tag, attrs, inner) => {
-    const renderedInner = tag.toLowerCase() === 'div'
-      ? renderMarkdownProtected(inner.trim(), mdEngine)
-      : renderInlineProtected(inner.trim(), mdEngine);
-    return stashBlock(`<${tag}${attrs}>${renderedInner}</${tag}>`);
-  });
+  // 5b. Render kramdown `markdown=1` HTML containers with proper nested-tag depth matching!
+  function replaceBalancedMarkdownContainers(input) {
+    const openRe = /<(p|h[1-6]|div)\s+markdown=(?:"1"|'1'|1)([^>]*)>/i;
+    let out = input;
+    let guard = 0;
+    while (guard++ < 500) {
+      const m = openRe.exec(out);
+      if (!m) break;
+      const tag = m[1].toLowerCase();
+      const attrs = m[2];
+      const startIdx = m.index;
+      const contentStart = startIdx + m[0].length;
+      const tagTokenRe = new RegExp(`<(\\/?)${tag}\\b[^>]*>`, 'gi');
+      tagTokenRe.lastIndex = contentStart;
+      let depth = 1;
+      let endTagStart = -1;
+      let endTagEnd = -1;
+      let tm;
+      while ((tm = tagTokenRe.exec(out)) !== null) {
+        if (tm[1] === '/') {
+          depth--;
+          if (depth === 0) {
+            endTagStart = tm.index;
+            endTagEnd = tm.index + tm[0].length;
+            break;
+          }
+        } else if (!tm[0].endsWith('/>')) {
+          depth++;
+        }
+      }
+      if (endTagStart === -1) break;
+      // Recursively process any inner markdown=1 containers first
+      const rawInner = replaceBalancedMarkdownContainers(out.slice(contentStart, endTagStart));
+      let renderedInner = tag === 'div'
+        ? renderMarkdownProtected(rawInner.trim(), mdEngine)
+        : renderInlineProtected(rawInner.trim(), mdEngine);
+      for (let i = 0; i < blockStore.length; i++) {
+        renderedInner = renderedInner.replace(`<div data-stash="${i}"></div>`, () => blockStore[i]);
+      }
+      const replacement = stashBlock(`<${tag}${attrs}>${renderedInner}</${tag}>`);
+      out = out.slice(0, startIdx) + replacement + out.slice(endTagEnd);
+    }
+    return out;
+  }
+  text = replaceBalancedMarkdownContainers(text);
 
   // 6. Replace {% details SUMMARY %}...{% enddetails %} recursively
   text = text.replace(/\{%\s*details\s+([\s\S]*?)%\}([\s\S]*?)\{%\s*enddetails\s*%\}/g, (_, summary, body) => {
@@ -323,7 +362,7 @@ function processChapterContent(rawBody, assetPrefix, bibMap, mdEngine) {
   return { html, toc, footnotes, citedKeys };
 }
 
-function buildSidebar(currentSlug, assetPrefix) {
+function buildSidebar(currentSlug, editionPrefix) {
   const groups = [];
   const gMap = new Map();
   for (const ch of CHAPTERS) {
@@ -336,7 +375,7 @@ function buildSidebar(currentSlug, assetPrefix) {
   }
   return groups.map(g => {
     const links = g.items.map(ch => {
-      const href = ch.slug === '' ? `${assetPrefix}index.html` : `${assetPrefix}${ch.slug}/`;
+      const href = ch.slug === '' ? `${editionPrefix}index.html` : `${editionPrefix}${ch.slug}/`;
       const active = ch.slug === currentSlug ? ' active' : '';
       return `<a class="nav-link${active}" href="${href}"><span class="nav-part">${ch.part.replace('Part ', 'P')}</span><span>${ch.short}</span></a>`;
     }).join('\n');
@@ -344,12 +383,22 @@ function buildSidebar(currentSlug, assetPrefix) {
   }).join('\n');
 }
 
-function buildPageHtml(ch, idx, rendered, bibMap) {
+function buildPageHtml(ch, idx, rendered, bibMap, edition) {
   const isRoot = ch.slug === '';
-  const assetPrefix = isRoot ? './' : '../';
+  const isGuide = edition === 'guide';
+  const editionPrefix = isRoot ? './' : '../';
+  const assetPrefix = isGuide ? (isRoot ? '../' : '../../') : (isRoot ? './' : '../');
   const prev = idx > 0 ? CHAPTERS[idx - 1] : null;
   const next = idx < CHAPTERS.length - 1 ? CHAPTERS[idx + 1] : null;
   const upstreamUrl = isRoot ? `${UPSTREAM_BASE}/` : `${UPSTREAM_BASE}/${ch.slug}/`;
+
+  // Cross-edition switch URLs pointing to the exact same chapter
+  const fullHref = isGuide
+    ? (isRoot ? '../index.html' : `../../${ch.slug}/`)
+    : (isRoot ? './index.html' : './');
+  const guideHref = isGuide
+    ? (isRoot ? './index.html' : './')
+    : (isRoot ? './guide/' : `../guide/${ch.slug}/`);
 
   const tocHtml = rendered.toc.length
     ? `<aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list">${rendered.toc.map(t => `<li class="toc-${t.tag}"><a href="#${t.id}">${escapeHtml(t.text)}</a></li>`).join('')}</ul></aside>`
@@ -368,8 +417,8 @@ function buildPageHtml(ch, idx, rendered, bibMap) {
       }).join('')}</ol></section>`
     : '';
 
-  const prevHref = prev ? (prev.slug === '' ? `${assetPrefix}index.html` : `${assetPrefix}${prev.slug}/`) : '';
-  const nextHref = next ? `${assetPrefix}${next.slug}/` : '';
+  const prevHref = prev ? (prev.slug === '' ? `${editionPrefix}index.html` : `${editionPrefix}${prev.slug}/`) : '';
+  const nextHref = next ? `${editionPrefix}${next.slug}/` : '';
 
   const pagerHtml = `
     <nav class="chapter-pager" aria-label="章节导航">
@@ -378,12 +427,15 @@ function buildPageHtml(ch, idx, rendered, bibMap) {
     </nav>
   `;
 
+  const editionBadge = isGuide ? '交互精学版 · Visual Guide' : '完整译文版 · Full Edition';
+  const pageTitleSuffix = isGuide ? '交互精学版 · 如何扩展你的模型' : '完整译文版 · 如何扩展你的模型';
+
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(ch.title)} · 如何扩展你的模型</title>
+  <title>${escapeHtml(ch.title)} · ${pageTitleSuffix}</title>
   <meta name="description" content="${escapeHtml(ch.subtitle)}" />
   <link rel="stylesheet" href="${assetPrefix}assets/styles.css" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
@@ -408,10 +460,17 @@ function buildPageHtml(ch, idx, rendered, bibMap) {
   <header class="site-header">
     <div class="header-left">
       <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
-      <a class="brand" href="${assetPrefix}index.html">如何扩展你的模型<span>Scaling Book 中文交互精读版</span></a>
+      <a class="brand" href="${editionPrefix}index.html">如何扩展你的模型<span>${isGuide ? '✨ 交互精学版' : '📖 完整译文版'}</span></a>
     </div>
     <div class="header-right">
-      <a class="icon-btn" href="${upstreamUrl}" target="_blank" rel="noopener">英文原文 ↗</a>
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="${guideHref}" class="${isGuide ? 'active' : ''}">✨ 交互精学版</a>
+        <a href="${fullHref}" class="${!isGuide ? 'active' : ''}">📖 完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="${upstreamUrl}" target="_blank" rel="noopener">原文 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/scaling-book-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看本项目 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
       <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
     </div>
   </header>
@@ -420,18 +479,20 @@ function buildPageHtml(ch, idx, rendered, bibMap) {
 
   <div class="page-shell">
     <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航">
-      ${buildSidebar(ch.slug, assetPrefix)}
+      ${buildSidebar(ch.slug, editionPrefix)}
     </aside>
 
     <main class="article-wrap">
       <header class="chapter-header">
-        <div class="chapter-kicker">${ch.part} · How To Scale Your Model</div>
+        <div class="chapter-kicker">${ch.part} · ${editionBadge}</div>
         <h1 class="chapter-title">${escapeHtml(ch.title)}</h1>
         <p class="chapter-subtitle">${escapeHtml(ch.subtitle)}</p>
         <div class="chapter-meta">
           <span>原著：Google DeepMind（Austin et al., 2025）</span>
           <span>·</span>
-          <a href="${upstreamUrl}" target="_blank" rel="noopener">对照英文原版 ↗</a>
+          <a href="${isGuide ? fullHref : guideHref}">${isGuide ? '切换至本章完整逐字译文版 →' : '切换至本章 ✨ 交互精学版 →'}</a>
+          <span>·</span>
+          <a href="${upstreamUrl}" target="_blank" rel="noopener">英文原版 ↗</a>
         </div>
       </header>
 
@@ -453,9 +514,32 @@ function buildPageHtml(ch, idx, rendered, bibMap) {
 
   <script src="${assetPrefix}assets/app.js"></script>
   <script src="${assetPrefix}assets/widgets.js"></script>
+  <script src="${assetPrefix}assets/guide-widgets.js"></script>
 </body>
 </html>
 `;
+}
+
+function buildEdition(edition, srcDir, outRoot, bibMap, mdEngine) {
+  let built = 0;
+  for (let i = 0; i < CHAPTERS.length; i++) {
+    const ch = CHAPTERS[i];
+    const srcPath = path.join(srcDir, ch.file);
+    if (!fs.existsSync(srcPath)) continue;
+    const raw = fs.readFileSync(srcPath, 'utf8');
+    const { body } = stripFrontmatter(raw);
+    const isRoot = ch.slug === '';
+    const assetPrefix = edition === 'guide' ? (isRoot ? '../' : '../../') : (isRoot ? './' : '../');
+    const rendered = processChapterContent(body, assetPrefix, bibMap, mdEngine);
+    const html = buildPageHtml(ch, i, rendered, bibMap, edition);
+
+    const outDir = isRoot ? outRoot : path.join(outRoot, ch.slug);
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'index.html'), html);
+    built++;
+    console.log(`[${edition.toUpperCase().padEnd(5)}] ${ch.part.padEnd(7)} -> ${path.relative(ROOT, path.join(outDir, 'index.html'))}`);
+  }
+  return built;
 }
 
 function main() {
@@ -464,33 +548,15 @@ function main() {
 
   // Copy CSS & JS into docs/assets/
   fs.mkdirSync(path.join(OUT_DIR, 'assets'), { recursive: true });
-  for (const f of ['styles.css', 'app.js', 'widgets.js']) {
-    fs.copyFileSync(path.join(SRC_DIR, f), path.join(OUT_DIR, 'assets', f));
+  for (const f of ['styles.css', 'app.js', 'widgets.js', 'guide-widgets.js']) {
+    const fp = path.join(SRC_DIR, f);
+    if (fs.existsSync(fp)) fs.copyFileSync(fp, path.join(OUT_DIR, 'assets', f));
   }
-  // Ensure GitHub Pages serves cleanly without Jekyll interference
   fs.writeFileSync(path.join(OUT_DIR, '.nojekyll'), '');
 
-  let built = 0;
-  for (let i = 0; i < CHAPTERS.length; i++) {
-    const ch = CHAPTERS[i];
-    const srcPath = path.join(CONTENT_DIR, ch.file);
-    if (!fs.existsSync(srcPath)) {
-      console.warn(`[SKIP] Missing content/${ch.file}`);
-      continue;
-    }
-    const raw = fs.readFileSync(srcPath, 'utf8');
-    const { body } = stripFrontmatter(raw);
-    const assetPrefix = ch.slug === '' ? './' : '../';
-    const rendered = processChapterContent(body, assetPrefix, bibMap, mdEngine);
-    const html = buildPageHtml(ch, i, rendered, bibMap);
-
-    const outDir = ch.slug === '' ? OUT_DIR : path.join(OUT_DIR, ch.slug);
-    fs.mkdirSync(outDir, { recursive: true });
-    fs.writeFileSync(path.join(outDir, 'index.html'), html);
-    built++;
-    console.log(`[OK] ${ch.part.padEnd(7)} -> ${path.relative(ROOT, path.join(outDir, 'index.html'))} (${rendered.toc.length} headings, ${rendered.footnotes.length} footnotes, ${rendered.citedKeys.length} cites)`);
-  }
-  console.log(`\nBuilt ${built}/${CHAPTERS.length} chapters into docs/`);
+  const nFull = buildEdition('full', CONTENT_DIR, OUT_DIR, bibMap, mdEngine);
+  const nGuide = fs.existsSync(GUIDE_DIR) ? buildEdition('guide', GUIDE_DIR, path.join(OUT_DIR, 'guide'), bibMap, mdEngine) : 0;
+  console.log(`\nBuilt Full Edition: ${nFull}/${CHAPTERS.length} | Guide Edition: ${nGuide}/${CHAPTERS.length}`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

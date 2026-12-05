@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>实战：在 TPU 上训练 LLaMA 3 · 交互精学版 · 如何扩展你的模型</title>
+  <meta name="description" content="端到端核算显存、通信与吞吐的真实案例" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['$', '$'], ['\\(', '\\)']],
+        displayMath: [['$$', '$$'], ['\\[', '\\]']],
+        processEscapes: true,
+        tags: 'ams'
+      },
+      options: {
+        skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+      }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">如何扩展你的模型<span>✨ 交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">✨ 交互精学版</a>
+        <a href="../../applied-training/" class="">📖 完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://jax-ml.github.io/scaling-book/applied-training/" target="_blank" rel="noopener">原文 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/scaling-book-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看本项目 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航">
+      <div class="sidebar-group-title">概览与基础</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link" href="../roofline/"><span class="nav-part">P1</span><span>屋顶线 Roofline</span></a>
+<a class="nav-link" href="../tpus/"><span class="nav-part">P2</span><span>理解 TPU 架构</span></a>
+<a class="nav-link" href="../sharding/"><span class="nav-part">P3</span><span>分片矩阵乘法</span></a>
+<div class="sidebar-group-title">训练与扩展</div>
+<a class="nav-link" href="../transformers/"><span class="nav-part">P4</span><span>Transformer 数学</span></a>
+<a class="nav-link" href="../training/"><span class="nav-part">P5</span><span>训练并行化策略</span></a>
+<a class="nav-link active" href="../applied-training/"><span class="nav-part">P6</span><span>实战：训练 LLaMA 3</span></a>
+<div class="sidebar-group-title">推理与实战</div>
+<a class="nav-link" href="../inference/"><span class="nav-part">P7</span><span>Transformer 推理</span></a>
+<a class="nav-link" href="../applied-inference/"><span class="nav-part">P8</span><span>实战：部署 LLaMA 3</span></a>
+<div class="sidebar-group-title">工程与延伸</div>
+<a class="nav-link" href="../profiling/"><span class="nav-part">P9</span><span>性能剖析 Profiling</span></a>
+<a class="nav-link" href="../jax-stuff/"><span class="nav-part">P10</span><span>用 JAX 编程 TPU</span></a>
+<a class="nav-link" href="../conclusion/"><span class="nav-part">P11</span><span>总结与延伸阅读</span></a>
+<a class="nav-link" href="../gpus/"><span class="nav-part">P12</span><span>理解 GPU 架构</span></a>
+    </aside>
+
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 6 · 交互精学版 · Visual Guide</div>
+        <h1 class="chapter-title">实战：在 TPU 上训练 LLaMA 3</h1>
+        <p class="chapter-subtitle">端到端核算显存、通信与吞吐的真实案例</p>
+        <div class="chapter-meta">
+          <span>原著：Google DeepMind（Austin et al., 2025）</span>
+          <span>·</span>
+          <a href="../../applied-training/">切换至本章完整逐字译文版 →</a>
+          <span>·</span>
+          <a href="https://jax-ml.github.io/scaling-book/applied-training/" target="_blank" rel="noopener">英文原版 ↗</a>
+        </div>
+      </header>
+
+      <article class="prose">
+        <div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">① 拆解 config.json（70.4B）</div>
+    <p>从 7 个超参数手算总参数量：SwiGLU MLP 独占 <strong>56.3B（80%）</strong>，GQA 注意力占 12B，词表占 2.1B。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">② 算力账本（6.3 YFLOPs）</div>
+    <p>15T tokens × 6P 需 6.3×10²⁴ FLOPs。单颗 TPU v5p 要跑 <strong>435 年</strong>，完整 Pod（8960 卡 @ 40% MFU）仅需 <strong>44 天</strong>。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">③ 显存真相（11.2 TB）</div>
+    <p>用大集群是<strong>为了算力，不是为了显存</strong>：4M batch 下 117 颗芯片就能装下，但耗时近 10 年；8960 卡下每卡仅占 <strong>1.3 GB</strong>。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">④ 并行裁决（FSDP+SP+TP）</div>
+    <p>单卡 468 tokens 低于纯 FSDP 下限（850），必卡 ICI 通信；必须组合 <strong>1024 DP × 2 SP × 4 TP</strong> 才能回到计算受限区。</p>
+  </div>
+</div>
+<p>前面五章我们建立了屋顶线模型、TPU 硬件指标、分片矩阵通信代价、Transformer 数学以及分布式训练并行框架。本章不引入任何新理论，而是<strong>跟着系统工程师从头到尾算一遍真账</strong>：把这些公式直接套到开源旗舰模型 <strong>LLaMA 3-70B</strong> 在 <strong>TPU v5p 完整 Pod（8,960 颗芯片）</strong> 上的大规模预训练任务中。</p>
+<div class="intuition-box"><p class="box-label">实战练习方法</p>
+本章保留了 8 道核心工程推导题，所有答案都默认折叠。强烈建议你在展开每一道解答之前，先用纸笔或心算完成数量级估算（back-of-the-envelope estimate）——能不查资料在 5 分钟内把一个 70B 模型的参数量、总 FLOPs、显存占用和最优并行度全部算准，才算真正掌握了大模型扩展系统。</div>
+<hr>
+<h2 id="01-从-configjson-拆解-llama-3-70b-架构与参数账本"><span class="step-badge">01</span> 从 <code>config.json</code> 拆解 LLaMA 3-70B 架构与参数账本</h2>
+<p>LLaMA 3 家族<a class="cite-ref" href="#ref-llama3" title="The Llama 3 herd of models">[Grattafiori et al., 2024]</a>包含 <strong>8B、70B 和 405B</strong> 三个主力规格，均在约 <strong>15T tokens</strong> 的语料上完成预训练。本章主线聚焦 <strong>LLaMA 3-70B</strong>，并在文末练习题中延伸至 405B 规模。</p>
+<p>直接打开 LLaMA 3-70B 在 HuggingFace 上的 <a href="https://huggingface.co/NousResearch/Meta-Llama-3-70B/blob/main/config.json"><code>config.json</code></a>，就能提取出决定模型全部计算与存储开销的 7 个核心超参数：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left"><strong>超参数（Hyperparam）</strong></th>
+<th style="text-align:center"><strong>符号</strong></th>
+<th style="text-align:center"><strong>LLaMA 3-70B 数值</strong></th>
+<th style="text-align:left"><strong>架构工程含义</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">$n_\text{layers}$</td>
+<td style="text-align:center">$L$</td>
+<td style="text-align:center"><strong>80</strong></td>
+<td style="text-align:left">Transformer Decoder 堆叠层数</td>
+</tr>
+<tr>
+<td style="text-align:left">$d_\text{model}$</td>
+<td style="text-align:center">$D$</td>
+<td style="text-align:center"><strong>8,192</strong></td>
+<td style="text-align:left">隐藏层维度（残差流宽度）</td>
+</tr>
+<tr>
+<td style="text-align:left">$d_\text{ff}$</td>
+<td style="text-align:center">$F$</td>
+<td style="text-align:center"><strong>28,672</strong></td>
+<td style="text-align:left">SwiGLU MLP 中间维度，恰好为 $3.5 \times D$</td>
+</tr>
+<tr>
+<td style="text-align:left">$n_\text{heads}$</td>
+<td style="text-align:center">$N$</td>
+<td style="text-align:center"><strong>64</strong></td>
+<td style="text-align:left">Query 注意力头数（$N \times H = D$）</td>
+</tr>
+<tr>
+<td style="text-align:left">$n_\text{kv\_heads}$</td>
+<td style="text-align:center">$K$</td>
+<td style="text-align:center"><strong>8</strong></td>
+<td style="text-align:left">Key/Value 头数，8:1 分组查询注意力（GQA）</td>
+</tr>
+<tr>
+<td style="text-align:left">$d_\text{qkv}$</td>
+<td style="text-align:center">$H$</td>
+<td style="text-align:center"><strong>128</strong></td>
+<td style="text-align:left">单个注意力头维度</td>
+</tr>
+<tr>
+<td style="text-align:left">$n_\text{embeddings}$</td>
+<td style="text-align:center">$V$</td>
+<td style="text-align:center"><strong>128,256</strong></td>
+<td style="text-align:left">词表大小（LLaMA 3 相比 LLaMA 2 的 32K 扩大 4 倍）</td>
+</tr>
+</tbody>
+</table></div>
+<p>下面这张对照图展示了原始 <code>config.json</code> 字段与本书符号之间的一一映射关系：</p>
+<figure class="book-figure"><img src="../../assets/img/llama-json.png" alt="LLaMA 3-70B 的 HuggingFace config.json 原文件与本书超参数符号的对应关系。拿到任意开源模型的 config.json，只需 30 秒就能提取出全套扩展分析所需的输入。" loading="lazy" /><figcaption>LLaMA 3-70B 的 HuggingFace config.json 原文件与本书超参数符号的对应关系。拿到任意开源模型的 config.json，只需 30 秒就能提取出全套扩展分析所需的输入。</figcaption></figure>
+<p><em>工程习惯建议：为业界主流开源模型（如 LLaMA 3 8B/70B/405B、DeepSeek、Qwen 等）维护一张超参数速查表，能让你一眼看出各家在 GQA 分组比、MLP 扩展倍率和词表大小上的取舍。</em></p>
+<h3 id="手算-70b-参数量到底哪一层吃掉了最多权重">手算 70B 参数量：到底哪一层吃掉了最多权重？</h3>
+<p><strong>问题：</strong> 仅凭上面 7 个超参数，运用<a href="../transformers">第 4 部分</a>的公式，我们能精确反推出 LLaMA 3-70B 的总参数量吗？</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left"><strong>参数模块</strong></th>
+<th style="text-align:left"><strong>计算公式</strong></th>
+<th style="text-align:left"><strong>数值代入与结果</strong></th>
+<th style="text-align:center"><strong>占比</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FFW（前馈网络）</strong></td>
+<td style="text-align:left">$3 \cdot d_\text{model} \cdot d_\text{ff} \cdot n_\text{layers}$（SwiGLU 含 <code>gate</code>、<code>up</code>、<code>down</code> 三个矩阵）</td>
+<td style="text-align:left">$8,192 \times (8,192 \times 3.5) \times 3 \times 80 = \mathbf{56.3\text{B}}$</td>
+<td style="text-align:center"><strong>80.0%</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Attention（注意力）</strong></td>
+<td style="text-align:left">$n_\text{layers} \cdot [2 \cdot d_\text{model} \cdot n_\text{heads} \cdot d_\text{qkv} + 2 \cdot d_\text{model} \cdot n_\text{kv\_heads} \cdot d_\text{qkv}]$（Q/O 投影 + GQA 的 K/V 投影）</td>
+<td style="text-align:left">$80 \times (2 \times 8,192 \times 64 \times 128 + 2 \times 8,192 \times 8 \times 128) = \mathbf{12.0\text{B}}$</td>
+<td style="text-align:center"><strong>17.0%</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Vocab（词表嵌入）</strong></td>
+<td style="text-align:left">$2 \cdot n_\text{embeddings} \cdot d_\text{model}$（输入 Embedding 与输出 LM Head 不共享权重）</td>
+<td style="text-align:left">$2 \times 128,256 \times 8,192 = \mathbf{2.1\text{B}}$</td>
+<td style="text-align:center"><strong>3.0%</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>总计（Total）</strong></td>
+<td style="text-align:left">忽略 RMSNorm 等 $O(L \cdot D)$ 一维缩放向量（仅约 $1.3\text{M}$）</td>
+<td style="text-align:left">$56.3\text{B} + 12.0\text{B} + 2.1\text{B} = \mathbf{70.4\text{B}}$</td>
+<td style="text-align:center"><strong>100%</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>计算结果与标称的 70B 完美吻合！顺便注意两个真实的工程细节：</p>
+<ul>
+<li><strong>GQA 的参数减负效应</strong>：如果使用标准 MHA（$K=N=64$），注意力层参数会从 12B 暴涨到 21.5B；采用 8:1 GQA 后，每层 K/V 投影仅占注意力权重的 $1/9$，同时在推理阶段把 KV Cache 直接压缩了 8 倍（第 7、8 部分会反复用到）。</li>
+<li><strong>为什么估算时常“只看 MLP”</strong>：SwiGLU 的 3 个大矩阵独占了 80% 的权重与矩阵乘算力，决定了绝大多数 Roofline 临界点。</li>
+</ul>
+<p class="takeaway"><strong>黄金法则：</strong>MLP 模块中的 3 个大型权重矩阵比 Transformer 中所有其他张量都要庞大得多。在粗算模型显存或 FLOPs 时，几乎可以先盯着这 3 个矩阵看——以 LLaMA 3-70B 为例，它们就占了 70.4B 总参数量中的 <strong>56.3B</strong>。</p>
+<hr>
+<h2 id="02-算力账本从单-token-到-15t-tokens-的集群工期"><span class="step-badge">02</span> 算力账本：从单 Token 到 15T Tokens 的集群工期</h2>
+<p>接下来我们把参数量转化为<strong>浮点运算量（FLOPs）</strong>和<strong>真实集群训练天数</strong>。先把本节的硬件基线与核心公式钉在黑板上：</p>
+<div class="formula-card"><p class="box-label">核心公式 · 训练算力与端到端工期</p>
+设模型参数量为 $P$、训练总 token 数为 $D_\text{tokens}$、集群芯片数为 $N_\text{chips}$、单芯片 bfloat16 峰值算力为 $C_\text{chip}$、实际模型算力利用率为 $\text{MFU}$：
+<p>\[\text{FLOPs/token} \approx 6 P, \qquad C_\text{total} \approx 6 P D_\text{tokens}\]</p>
+<p>\[T_\text{train} = \frac{6 P D_\text{tokens}}{N_\text{chips} \cdot C_\text{chip} \cdot \text{MFU}}\]</p>
+<ul>
+<li><strong>TPU v5p 单芯基准</strong>：bf16 峰值算力 $C_\text{chip} = 4.59 \times 10^{14}\text{ FLOPs/s}$（459 TFLOPs/s），HBM 容量 $96\text{ GB}$。</li>
+<li><strong>完整 TPU v5p Pod 拓扑</strong>：3D Torus $16 \times 20 \times 28 = \mathbf{8,960}$ 颗芯片，整 Pod 峰值算力约 $4.11\text{ EFLOPs/s}$。</li>
+</ul>
+</div>
+<p>现在轮到你亲自动手完成三步连续估算（<a href="../transformers">第 4 部分</a>已推导过 $6P$ 的来源：前向 $2P$ + 反向求激活梯度 $2P$ + 反向求权重梯度 $2P$）：</p>
+<p><strong>问题 1（单 Token 计算代价）：</strong> LLaMA 3-70B 在每个训练步（training step）中，每处理一个 token 需要执行多少次 FLOPs？在单颗 TPU v5p 上理想耗时是多少？</p>
+<details class="problem-details"><summary>想好之后，点击查看解答！</summary><div class="details-body"><p><strong>解答</strong>：根据<a href="../transformers">第 4 部分</a>的通用法则，每个 token 的训练计算量约为 $6 \cdot P$ FLOPs：</p>
+<p>\[\text{FLOPs/token} \approx 6 \times 70 \times 10^9 = 4.2 \times 10^{11}\text{ FLOPs/token}\]</p>
+<p>也就是每个训练步中，每处理 1 个 token 就要消耗接近<strong>半个 TFLOP（0.42 TFLOPs）</strong>。假设系统处于计算受限（compute-bound）状态且达到 100% 峰值算力利用率，在单颗 TPU v5p（$4.59 \times 10^{14}\text{ FLOPs/s}$）上的理论耗时约为：</p>
+<p>\[t_\text{token} = \frac{4.2 \times 10^{11}}{4.59 \times 10^{14}} \approx 0.915\text{ ms} \approx \mathbf{1\text{ ms}}\]</p>
+</div></details>
+<p><strong>问题 2（全量预训练总 FLOPs）：</strong> LLaMA 3 总共训练了约 <strong>15 万亿（15T）</strong> 个 token。完整预训练的总计算量是多少 FLOPs？如果只用单颗 TPU v5p 跑，需要多少年？</p>
+<details class="problem-details"><summary>想好之后，点击查看解答！</summary><div class="details-body"><p><strong>解答</strong>：直接将单 token 计算量乘以总 token 数：</p>
+<p>\[C_\text{total} = 4.2 \times 10^{11} \times 15 \times 10^{12} = \mathbf{6.3 \times 10^{24}\text{ FLOPs}} = \mathbf{6.3\text{ YFLOPs}}\]</p>
+<p>6.3 yottaFLOPs（尧浮点运算）是一个真正的天文数字。如果仅在单颗 TPU v5p 上满载运行（即使按 100% 利用率算）：</p>
+<p>\[T_\text{1 chip} = \frac{6.3 \times 10^{24}}{4.59 \times 10^{14}} \approx 1.37 \times 10^{10}\text{ s} \approx \mathbf{435\text{ 年}}\]</p>
+<p>单卡训练不仅不切实际，而且跨越了数个世纪。</p>
+</div></details>
+<p><strong>问题 3（完整 TPU v5p Pod 实际工期）：</strong> 假设我们将训练部署在一个完整的 TPU v5p Pod（$16 \times 20 \times 28 = 8,960$ 颗芯片）上。在 bfloat16 精度、<strong>40% MFU</strong>（Model FLOPs Utilization）且处于计算受限的前提下，跑完 15T tokens 需要多久？</p>
+<details class="problem-details"><summary>想好之后，点击查看解答！</summary><div class="details-body"><p><strong>解答</strong>：单颗 TPU v5p 峰值算力为 $4.59 \times 10^{14}\text{ FLOPs/s}$，8,960 颗芯片在 40% MFU 下的有效集群算力为 $8960 \times 4.59 \times 10^{14} \times 0.4 \approx 1.645 \times 10^{18}\text{ FLOPs/s}$（1.65 EFLOPs/s）。总训练时间为：</p>
+<p>\[T = \frac{6.3 \times 10^{24}}{8960 \times 4.59 \times 10^{14} \times 0.4} \approx 3.83 \times 10^6\text{ s} \approx \mathbf{44\text{ 天}}\]</p>
+<p><strong>换算下来大约是 44 天！</strong> 对于一个 70B 级别的旗舰预训练任务而言，在一个半月内完成迭代是完全可控且符合工业界预期的工程周期。</p>
+</div></details>
+<div class="intuition-box"><p class="box-label">工程基准校验 · 为什么是 40% MFU？</p>
+在真实的万卡级同步训练中，38%–45% MFU 是极具代表性的生产级水平（Meta 公开报告中 LLaMA 3-405B 在 16,384 张 H100 上的实测 MFU 也落在 <strong>38%–43%</strong> 区间）。其余约 60% 的理论算力差额主要消耗在：激活重计算（使实际执行 FLOPs 偏向 $8P$ 而非计入 MFU 的有效 $6P$）、未能完全重叠的跨节点集体通信、张量维度的硬件对齐损耗（padding）以及周期性 Checkpoint 写入。</div>
+<h3 id="交互实验规划-llama-3-全家族8b-70b-405b的算力与工期">交互实验：规划 LLaMA 3 全家族（8B / 70B / 405B）的算力与工期</h3>
+<p>你可以亲自切换 <strong>LLaMA 3 8B / 70B / 405B</strong> 三个真实规模，对比 <strong>TPU v5p、NVIDIA H100 与 TPU v5e</strong> 集群，拖动芯片总数 $N$ 与 MFU，直观验证算力需求、单步时间（4M token batch）和训练天数如何随规模剧烈变化：</p>
+<div class="interactive-widget" data-widget="llama3-train-planner"></div>
+<hr>
+<h2 id="03-显存账本为什么用大集群为了算力不是为了显存"><span class="step-badge">03</span> 显存账本：为什么用大集群？为了算力，不是为了显存！</h2>
+<p>一个在初学者中极其普遍的误解是：“动用几千张卡训练 70B 模型，是因为单机显存装不下”。下面两道题会用精确的 HBM 账本彻底打破这一直觉。</p>
+<p><strong>问题 4（最小集群下限）：</strong> LLaMA 3-70B 预训练时使用的全局批次大小（batch size）约为 <strong>4M tokens</strong>。要以这一批次大小完成训练，我们<strong>最少</strong>需要多少颗 TPU v5p？<em>假设参数为 bfloat16、优化器状态（optimizer state）为 float32，并采用极保守的激活检查点策略——每层仅保存 2 次激活值检查点（activation checkpoints，分别位于每层开头和注意力模块之后）。</em></p>
+<details class="problem-details"><summary>想好之后，点击查看解答！</summary><div class="details-body"><p><strong>解答</strong>：这道题本质上是在算 <strong>HBM 显存下界</strong>，因为显存容量是决定最小可用芯片数的唯一硬性约束。训练期间 HBM 主要由三大块构成：模型参数、优化器状态与激活值检查点：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left"><strong>显存占用项</strong></th>
+<th style="text-align:left"><strong>计算公式</strong></th>
+<th style="text-align:center"><strong>总显存占用</strong></th>
+<th style="text-align:center"><strong>占比</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>参数（Params, bf16）</strong></td>
+<td style="text-align:left">$2\text{ B} \times 70 \times 10^9$</td>
+<td style="text-align:center"><strong>~140 GB</strong></td>
+<td style="text-align:center">1.3%</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>优化器状态（Adam fp32）</strong></td>
+<td style="text-align:left">$8\text{ B} \times 70 \times 10^9$（一阶矩 $m$ + 二阶矩 $v$ 各 4B）</td>
+<td style="text-align:center"><strong>~560 GB</strong></td>
+<td style="text-align:center">5.0%</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>激活值检查点（bf16）</strong></td>
+<td style="text-align:left">$2\text{ B} \times d_\text{model}(8192) \times B(4\times 10^6) \times 2\text{ ckpts/layer} \times L(80)$</td>
+<td style="text-align:center"><strong>~10.5 TB</strong></td>
+<td style="text-align:center"><strong>93.7%</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>总计（Total）</strong></td>
+<td style="text-align:left">三项求和</td>
+<td style="text-align:center"><strong>~11.2 TB</strong></td>
+<td style="text-align:center">100%</td>
+</tr>
+</tbody>
+</table></div>
+<p>注意到一个极其反直觉的事实：<strong>即便采用了每层只存 2 个点的极保守检查点策略，在 4M token 大批次下，激活值（10.5 TB）仍然比参数与优化器之和（700 GB）大 15 倍！</strong>（技术上还可以进一步压到每层 1 个检查点或引入微批次梯度累积 microbatching 来缩减激活显存，但上述估算已足以看清量级。）</p>
+<p>单颗 TPU v5p 拥有 96 GB HBM，因此满足显存容量的<strong>最小芯片数</strong>仅为：</p>
+<p>\[N_\text{min} = \left\lceil \frac{11.2 \times 10^{12}}{96 \times 10^9} \right\rceil = \mathbf{117\text{ 颗芯片}}\]</p>
+<p>仅仅 117 颗芯片就能装下整个 70B 训练任务——实际并不算多！</p>
+<p><em>那为什么工程上绝不会只用 117 颗芯片来训？</em> 直接按算力反推工期：</p>
+<p>\[T_\text{117 chips} = 44\text{ 天} \times \frac{8960}{117} \approx \mathbf{3,369\text{ 天}} \approx \mathbf{9.2\text{ 年}}\]</p>
+<p>将近十年才训完一版模型显然完全不可接受。此外，为了塞进 117 颗芯片，我们被迫采用极稀疏的激活检查点策略，导致反向传播期间必须频繁重计算前向激活，使实际执行的浮点运算量从 $6 P D$ 膨胀到接近 <strong>$8 P D$</strong>，进一步拖慢有效吞吐。</p>
+</div></details>
+<p><strong>问题 5（万卡规模下的单卡显存）：</strong> 沿用上一题的假设，当我们使用完整的 <strong>8,960 颗 TPU v5p</strong> 芯片时，平均每颗芯片实际占用多少 HBM 显存？</p>
+<details class="problem-details"><summary>想好之后，点击查看解答！</summary><div class="details-body"><p><strong>解答</strong>：全局总显存需求依然是约 11.2 TB，完全切分摊到 8,960 颗芯片上后：</p>
+<p>\[\text{HBM/chip} = \frac{11.2 \times 10^{12}}{8960} \approx \mathbf{1.3\text{ GB}}\]</p>
+<p>每颗拥有 96 GB HBM 的芯片居然只用了 <strong>1.3 GB</strong>（不到容量的 1.4%）！</p>
+<p>这带来了一个巨大的附带工程红利：我们可以彻底放弃“每层只存 2 个检查点”的抠门做法，改为<strong>激进缓存策略</strong>（例如每层保存 12 个检查点甚至几乎不做重计算）——即便如此，单卡显存也仅占约 <strong>8 GB</strong>，远远触碰不到 96 GB 的显存上限，同时把原本浪费在重计算上的 ~25%–33% FLOPs 完整省了回来！</p>
+</div></details>
+<div class="compare-grid">
+<div class="compare-card"><h4>显存下限集群：117 颗 TPU v5p</h4>
+<ul>
+<li><strong>单卡 HBM 占用</strong>：~96 GB（100% 紧绷）</li>
+<li><strong>检查点策略</strong>：极度保守（2 个/层），反向重计算严重，实际算力逼近 <strong>$8 P D$</strong></li>
+<li><strong>15T Tokens 耗时</strong>：<strong>3,369 天（约 9.2 年）</strong></li>
+<li><strong>核心矛盾</strong>：装得下，但算不完</li>
+</ul>
+</div>
+<div class="compare-card"><h4>算力导向集群：8,960 颗 TPU v5p（1 Pod）</h4>
+<ul>
+<li><strong>单卡 HBM 占用</strong>：仅 <strong>1.3 GB</strong>（1.4%）；放开到 12 个检查点/层也仅 <strong>~8 GB</strong></li>
+<li><strong>检查点策略</strong>：极其宽裕，可大幅减少重计算，有效算力贴近 <strong>$6 P D$</strong></li>
+<li><strong>15T Tokens 耗时</strong>：<strong>44 天（@ 40% MFU）</strong></li>
+<li><strong>核心矛盾</strong>：显存极度富余，真正的敌人变成了<strong>跨芯片通信开销</strong></li>
+</ul>
+</div>
+</div>
+<p><em>注：如果按包含 fp32 主权重副本（4 B/param）与梯度缓冲（2 B/param）的完整混合精度口径（$16\text{ B/param}$）统计静态状态，70B 模型静态显存为 $1.12\text{ TB}$（后文交互器采用该完整口径），摊到 8,960 卡上依然只有 $0.125\text{ GB/卡}$，丝毫不影响上述核心结论。</em></p>
+<p class="takeaway"><strong>黄金法则：</strong>在超大规模集群上训练大模型，首要驱动力永远是<strong>压缩训练工期所需的总 FLOPs</strong>，而非显存容量。只要掌握 $6 P D$ 总计算量、合理的 MFU 假设以及集群芯片拓扑，就能在几秒内锁定工程工期；而随芯片数增加，显存约束会迅速消失，取而代之的是下一节要解决的<strong>通信屋顶线约束</strong>。</p>
+<hr>
+<h2 id="04-并行策略裁决在-8960-颗芯片上避开通信悬崖"><span class="step-badge">04</span> 并行策略裁决：在 8,960 颗芯片上避开通信悬崖</h2>
+<p>明确了“我们要用 8,960 颗 TPU v5p 在 44 天内跑完 70B”之后，真正的系统架构难题浮出水面：<strong>如何把矩阵切分到这 8,960 颗芯片上，确保硬件始终停留在计算受限区（compute-bound），而不是把时间白白烧在 ICI 芯片间互连通信上？</strong></p>
+<p>先锁定具体训练设定与<a href="../training">第 5 部分</a>推导出的 TPU v5p 通信屋顶线准则：</p>
+<ul>
+<li><strong>硬件拓扑</strong>：单个完整 TPU v5p Pod，$N = 8,960$ 颗芯片，3D Torus（可用 ICI 互连轴数 $M_X = 3$）。</li>
+<li><strong>批次配置</strong>：全局 $B = 4\text{M tokens} = 4 \times 1024 \times 1024 = 4,194,304\text{ tokens}$，预训练初期序列长度 $S = 4,096$，对应 <strong>1,024 条序列</strong>。</li>
+</ul>
+<div class="formula-card"><p class="box-label">核心公式 · TPU v5p 并行通信屋顶线（回溯第 5 部分）</p>
+设每颗芯片分摊到的局部 token 数为 $B_\text{chip} = B / N$，MLP 中间维度为 $F = d_\text{ff}$：
+<ol>
+<li><strong>纯 FSDP 不陷入 ICI 通信受限的下界</strong>（跨 $M_X$ 条 Torus 轴）：</li>
+</ol>
+<p>\[B_\text{chip} \ge \frac{2550}{M_X}\]</p>
+<ol start="2">
+<li><strong>FSDP + TP 混合方案的理论通信极限下界</strong>（超过此线则无论怎么切都必然通信受限）：</li>
+</ol>
+<p>\[B_\text{chip} \ge \frac{2550^2}{2 F}\]</p>
+<ol start="3">
+<li><strong>计算与通信最均衡的最优 FSDP 路数闭式解</strong>（对应张量并行路数 $Y_\text{opt} = N / X_\text{opt}$）：</li>
+</ol>
+<p>\[X_\text{opt} = \sqrt{\frac{2 B N}{F}}\]</p>
+</div>
+<p>下面我们像系统评审会一样，逐一否决行不通的简单方案，最终推导出唯一合理的 3D 并行组合。</p>
+<h3 id="候选方案-a纯-fsdp不切序列能行吗">候选方案 A：纯 FSDP（不切序列）能行吗？</h3>
+<p><strong>问题 6：</strong> 在 8,960 颗芯片、4M token batch（1024 条 × 4096 序列）的设定下，我们能<strong>仅靠纯 FSDP</strong>（不做任何序列并行 / 上下文并行）来训练吗？<em>这理应是第一个评估的基线方案，因为结构最简单且激活值无需跨卡同步。</em></p>
+<details class="problem-details"><summary>想好之后，点击查看解答！</summary><div class="details-body"><p><strong>解答</strong>：答案看似有点“抠字眼”，但却是硬性的维度约束。LLaMA 3-70B 初始预训练的序列长度为 $4\text{K}$（4,096），因此 4M tokens 对应的<strong>序列级批次大小（sequence batch size）</strong>仅为：</p>
+<p>\[B_\text{seq} = \frac{4 \times 1024 \times 1024}{4096} = \mathbf{1,024\text{ 条序列}}\]</p>
+<p>如果不切分序列维度，纯数据并行 / FSDP 最多只能沿 batch 维度切分到 <strong>1,024 路</strong>（每颗芯片至少要分到 1 条完整序列），根本喂不满 8,960 颗芯片！因此，在不切分序列的前提下，<strong>纯 FSDP 不可行</strong>。</p>
+</div></details>
+<h3 id="候选方案-b放开序列并行fsdp-沿-batch-sequence-切满-8960-路能行吗">候选方案 B：放开序列并行（FSDP 沿 Batch + Sequence 切满 8,960 路）能行吗？</h3>
+<p><strong>问题 7：</strong> 现在放宽限制，允许同时在批次（batch）和序列（sequence）两个维度上做 FSDP（即 DP + SP/CP）。这样就能切满 8,960 颗芯片了——但系统会保持在计算受限区吗？</p>
+<details class="problem-details"><summary>想好之后，点击查看解答！</summary><div class="details-body"><p><strong>解答</strong>：切满 8,960 路后，先算单颗芯片分摊到的局部 token 数（per-device batch size）：</p>
+<p>\[B_\text{chip} = \frac{4 \times 1024 \times 1024}{8960} \approx \mathbf{468\text{ tokens/chip}}\]</p>
+<p>接下来核对<a href="../training">第 5 部分</a>的 FSDP 通信下界：在完整的 3D Torus Pod 上，我们可以同时动用全部 3 条 ICI 互连轴（$M_X = 3$），因此 FSDP 保持计算受限的最低单卡 batch 门槛为：</p>
+<p>\[B_\text{min, FSDP} = \frac{2550}{M_X} = \frac{2550}{3} = \mathbf{850\text{ tokens/chip}}\]</p>
+<p>对比两者：$468 < 850$，几乎只有门槛的一半！这意味着每层前向 AllGather 权重和反向 ReduceScatter 梯度的时间，都会远远超过 MXU 做矩阵乘的时间。<strong>答案依然是否定的——即使动用全部 3 条 ICI 轴，纯 FSDP+SP 也会彻底陷入通信受限（communication-bound）！</strong></p>
+</div></details>
+<h3 id="候选方案-c混合-fsdp-张量并行tp能否力挽狂澜">候选方案 C：混合 FSDP + 张量并行（TP）能否力挽狂澜？</h3>
+<p><strong>问题 8：</strong> 现在引入<strong>张量并行（Tensor Parallelism, TP）</strong>与 FSDP 组合。是否存在一种切分比例能让我们重回计算受限区？如果存在，FSDP 和 TP 各自应该切分多少路？</p>
+<details class="problem-details"><summary>想好之后，点击查看解答！</summary><div class="details-body"><p><strong>解答</strong>：分两步走——先验可行性下界，再算最优切分比。</p>
+<p><strong>第一步：检查理论通信极限。</strong> 对于 LLaMA 3-70B（$F = d_\text{ff} = 28,672$），FSDP + TP 混合方案可维持计算受限的单芯片最低 batch 下界为：</p>
+<p>\[B_\text{min, hybrid} = \frac{2550^2}{2 F} = \frac{6,502,500}{57,344} \approx \mathbf{113\text{ tokens/chip}}\]</p>
+<p>我们的单卡 batch 为 <strong>468 tokens/chip</strong>，稳稳高出 113 四倍以上，说明通过合理混搭 FSDP 和 TP，<strong>绝对可以回到计算受限区</strong>！</p>
+<p><strong>第二步：套用最优 FSDP 路数闭式公式。</strong> 将 $B = 4.19 \times 10^6$、$N = 8,960$、$F = 28,672$ 代入：</p>
+<p>\[X_\text{opt} = \sqrt{\frac{2 B N}{F}} = \sqrt{\frac{2 \cdot 4.19 \times 10^6 \cdot 8960}{28672}} \approx \mathbf{1,618}\]</p>
+<p>将其取整为最接近且便于硬件映射的 2 的幂次，即 <strong>2,048 路 FSDP</strong> 搭配 <strong>4 路张量并行（TP）</strong>！再把 2,048 路 FSDP 拆回 batch 与 sequence 两个物理维度：</p>
+<ul>
+<li><strong>1,024 路数据并行（DP）</strong>：每条序列占 1 路</li>
+<li><strong>2 路序列/上下文并行（SP/CP）</strong>：每条 4096 长度序列切成 2 段（每段 2048 tokens）</li>
+<li><strong>4 路张量并行（TP）</strong>：沿隐藏维度 / FFW 维度切分权重，与 2048 路 FSDP 共同把每份 FSDP 副本的局部 batch 放大 4 倍（达到 $4 \times 468 \approx 1,872\text{ tokens}$，轻松越过 FSDP 通信门槛），同时 4 路 TP 在高速 ICI 上通信量极小，整套配置完全处于计算受限的高效区间！</li>
+</ul>
+</div></details>
+<div class="intuition-box"><p class="box-label">系统级直觉 · 为什么加 4 路 TP 反而减少了通信瓶颈，以及流水线并行（PP）何时登场？</p>
+- <strong>FSDP 与 TP 的互补本质</strong>：FSDP 沿“芯片数 $X$”缩放时，每卡通信的是<strong>权重</strong>（通信时间随 $X$ 增大而难被缩小的局部 batch 掩盖）；引入 $Y=4$ 路 TP 后，每个 FSDP 副本分到的局部 token 数瞬间放大 $Y$ 倍，同时总权重沿 $Y$ 切薄了 $Y$ 倍，FSDP 通信压力骤降；而 4 路 TP 在高带宽 ICI 内只需极小代价即可被矩阵乘隐藏。
+- <strong>那为什么单 Pod 内不用流水线并行（Pipeline Parallelism, PP）？</strong> 在单个 TPU v5p Pod 内部，全芯片处于高速 3D Torus ICI 域内，FSDP+SP+TP 已经零气泡（zero bubble）跑满计算受限区，无需承担 PP 的流水线气泡和显存不均衡开销。<strong>但一旦扩展到多个 Pod（跨较慢的 DCN 数据中心网络，见下文练习 1 与练习 2）</strong>，跨 Pod 无法直接走高带宽 TP，此时就需要在 Pod 之间引入跨 Pod 数据并行或流水线并行（PP 仅在边界传递 $B \cdot D$ 规模的激活张量，对 DCN 带宽极其友好）。</div>
+<p class="takeaway"><strong>黄金法则：</strong>在完整 TPU v5p Pod 上以 4M token batch 训练 LLaMA 3-70B，最优落地方案是 <strong>1024 路 DP × 2 路 SP × 4 路 TP</strong>。纯 FSDP 受限于序列数跑不满集群，FSDP+SP 会因单卡 468 &lt; 850 tokens 跌入通信受限区——第 5 部分的解析屋顶线公式在这里精准给出了避坑导航。</p>
+<h3 id="交互实验亲手调节并行切分观察显存与局部-batch-的实时权衡">交互实验：亲手调节并行切分，观察显存与局部 Batch 的实时权衡</h3>
+<p>使用下面的并行策略探索器，针对 <strong>70B 模型 + TPU v5p（95 GB 可用 HBM/卡）</strong> 自由拖动总芯片数 $N$、TP 切分度 $Y$ 与全局 Token Batch $B$，直观对比纯 DP（直接 OOM）、纯 TP 与混合 FSDP($X$)×TP($Y$) 下的单卡静态显存及每副本局部 Batch 是否足以掩盖通信：</p>
+<div class="interactive-widget" data-widget="training-parallelism"></div>
+<hr>
+<h2 id="05-进阶演练多-pod-扩展与-llama-3-405b"><span class="step-badge">05</span> 进阶演练：多 Pod 扩展与 LLaMA 3-405B</h2>
+<p>前面我们完成了单 Pod（8,960 芯片）训练 LLaMA 3-70B 的完整核算。现实中的前沿模型训练往往跨越<strong>多个 Pod（DCN 互连）</strong>以及更大的 <strong>405B</strong> 规模。以下两道开放式工程演练将检验你综合运用 DCN 屋顶线、流水线并行与多维切分的能力：</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>练习 1：将 LLaMA 3-70B 扩展到 4 个 Pod</h4>
+<p>假设我们保持相同的 <strong>4M token</strong> 全局批次大小不变，但把集群扩容到 <strong>4 个 TPU v5p Pod</strong>（$4 \times 8,960 = 35,840$ 颗芯片）来进一步压缩工期：</p>
+<ol>
+<li>此时应当采用怎样的并行方案？（提示：思考 Pod 内 ICI 与 Pod 间 DCN 带宽差异，以及是否需要引入跨 Pod DP 或 PP。）</li>
+<li>系统会处于<strong>计算受限</strong>还是<strong>通信受限</strong>？<em>请务必套用正确的屋顶线（roofline）界限，别忘了检查单卡 batch 是否跌破理论极限！</em></li>
+<li>整个 15T tokens 训练大约需要多长时间？</li>
+</ol>
+</div>
+<div class="compare-card"><h4>练习 2：端到端核算 LLaMA 3-405B</h4>
+<ol>
+<li><strong>(a) 架构与总算力</strong>：查阅 LLaMA 3-405B 的<a href="https://huggingface.co/NousResearch/Hermes-3-Llama-3.1-405B/blob/main/config.json">配置文件</a>（受限访问模型，可能需要先登录申请权限），仿照第 01 节列出完整超参数表。计算该模型的总参数量、单步每 token FLOPs，以及训练 <strong>15T tokens</strong> 的总 FLOPs。</li>
+<li><strong>(b) 8 Pod 集群部署</strong>：假设我们计划在 <strong>8 个 TPU v5p Pod</strong>（71,680 颗芯片）上进行预训练。应当选择怎样的混合并行策略（FSDP / TP / PP / 多 Pod DP）？训练大约耗时多久？此时系统是计算受限还是通信受限？</li>
+</ol>
+</div>
+</div>
+<h3 class="next-section">第 6 部分到此结束！我们刚刚算清了 70B 模型的“训练账本”；下一章将切换赛道，深入剖析大语言模型在生产环境中完全不同的 Roofline 世界——请<a href="../inference">继续学习第 7 部分：Transformer 推理</a>。</h3>
+
+      </article>
+
+      
+      <section class="endnotes-section" id="references"><h2>参考文献（References）</h2><ol><li id="ref-llama3">Grattafiori, Aaron and Dubey, Abhimanyu and Jauhri, Abhinav and Pandey, Abhinav and Kadian, Abhishek and Al-Dahle, Ahmad and Letman, Aiesha and Mathur, Akhil and Schelten, Alan and Vaughan, Alex and Yang, Amy and Fan, Angela and Goyal, Anirudh and Hartshorn, Anthony and Yang, Aobo and Mitra, Archi and Sravankumar, Archie and Korenev, Artem and Hinsvark, Arthur and Rao, Arun and Zhang, Aston and Rodriguez, Aurelien and Gregerson, Austen and Spataru, Ava and Roziere, Baptiste and Biron, Bethany and Tang, Binh and Chern, Bobbie and Caucheteux, Charlotte and Nayak, Chaya and Bi, Chloe and Marra, Chris and McConnell, Chris and Keller, Christian and Touret, Christophe and Wu, Chunyang and Wong, Corinne and Ferrer, Cristian Canton and Nikolaidis, Cyrus and Allonsius, Damien and Song, Daniel and Pintz, Danielle and Livshits, Danny and Wyatt, Danny and Esiobu, David and Choudhary, Dhruv and Mahajan, Dhruv and Garcia-Olano, Diego and Perino, Diego and Hupkes, Dieuwke and Lakomkin, Egor and AlBadawy, Ehab and Lobanova, Elina and Dinan, Emily and Smith, Eric Michael and Radenovic, Filip and Guzmán, Francisco and Zhang, Frank and Synnaeve, Gabriel and Lee, Gabrielle and Anderson, Georgia Lewis and Thattai, Govind and Nail, Graeme and Mialon, Gregoire and Pang, Guan and Cucurell, Guillem and Nguyen, Hailey and Korevaar, Hannah and Xu, Hu and Touvron, Hugo and Zarov, Iliyan and Ibarra, Imanol Arrieta and Kloumann, Isabel and Misra, Ishan and Evtimov, Ivan and Zhang, Jack and Copet, Jade and Lee, Jaewon and Geffert, Jan and Vranes, Jana and Park, Jason and Mahadeokar, Jay and Shah, Jeet and van der Linde, Jelmer and Billock, Jennifer and Hong, Jenny and Lee, Jenya and Fu, Jeremy and Chi, Jianfeng and Huang, Jianyu and Liu, Jiawen and Wang, Jie and Yu, Jiecao and Bitton, Joanna and Spisak, Joe and Park, Jongsoo and Rocca, Joseph and Johnstun, Joshua and Saxe, Joshua and Jia, Junteng and Alwala, Kalyan Vasuden and Prasad, Karthik and Upasani, Kartikeya and Plawiak, Kate and Li, Ke and Heafield, Kenneth and Stone, Kevin and El-Arini, Khalid and Iyer, Krithika and Malik, Kshitiz and Chiu, Kuenley and Bhalla, Kunal and Lakhotia, Kushal and Rantala-Yeary, Lauren and van der Maaten, Laurens and Chen, Lawrence and Tan, Liang and Jenkins, Liz and Martin, Louis and Madaan, Lovish and Malo, Lubo and Blecher, Lukas and Landzaat, Lukas and de Oliveira, Luke and Muzzi, Madeline and Pasupuleti, Mahesh and Singh, Mannat and Paluri, Manohar and Kardas, Marcin and Tsimpoukelli, Maria and Oldham, Mathew and Rita, Mathieu and Pavlova, Maya and Kambadur, Melanie and Lewis, Mike and Si, Min and Singh, Mitesh Kumar and Hassan, Mona and Goyal, Naman and Torabi, Narjes and Bashlykov, Nikolay and Bogoychev, Nikolay and Chatterji, Niladri and Zhang, Ning and Duchenne, Olivier and Çelebi, Onur and Alrassy, Patrick and Zhang, Pengchuan and Li, Pengwei and Vasic, Petar and Weng, Peter and Bhargava, Prajjwal and Dubal, Pratik and Krishnan, Praveen and Koura, Punit Singh and Xu, Puxin and He, Qing and Dong, Qingxiao and Srinivasan, Ragavan and Ganapathy, Raj and Calderer, Ramon and Cabral, Ricardo Silveira and Stojnic, Robert and Raileanu, Roberta and Maheswari, Rohan and Girdhar, Rohit and Patel, Rohit and Sauvestre, Romain and Polidoro, Ronnie and Sumbaly, Roshan and Taylor, Ross and Silva, Ruan and Hou, Rui and Wang, Rui and Hosseini, Saghar and Chennabasappa, Sahana and Singh, Sanjay and Bell, Sean and Kim, Seohyun Sonia and Edunov, Sergey and Nie, Shaoliang and Narang, Sharan and Raparthy, Sharath and Shen, Sheng and Wan, Shengye and Bhosale, Shruti and Zhang, Shun and Vandenhende, Simon and Batra, Soumya and Whitman, Spencer and Sootla, Sten and Collot, Stephane and Gururangan, Suchin and Borodinsky, Sydney and Herman, Tamar and Fowler, Tara and Sheasha, Tarek and Georgiou, Thomas and Scialom, Thomas and Speckbacher, Tobias and Mihaylov, Todor and Xiao, Tong and Karn, Ujjwal and Goswami, Vedanuj and Gupta, Vibhor and Ramanathan, Vignesh and Kerkez, Viktor and Gonguet, Vincent and Do, Virginie and Vogeti, Vish and Albiero, Vítor and Petrovic, Vladan and Chu, Weiwei and Xiong, Wenhan and Fu, Wenyin and Meers, Whitney and Martinet, Xavier and Wang, Xiaodong and Wang, Xiaofang and Tan, Xiaoqing Ellen and Xia, Xide and Xie, Xinfeng and Jia, Xuchao and Wang, Xuewei and Goldschlag, Yaelle and Gaur, Yashesh and Babaei, Yasmine and Wen, Yi and Song, Yiwen and Zhang, Yuchen and Li, Yue and Mao, Yuning and Coudert, Zacharie Delpierre and Yan, Zheng and Chen, Zhengxing and Papakipos, Zoe and Singh, Aaditya and Srivastava, Aayushi and Jain, Abha and Kelsey, Adam and Shajnfeld, Adam and Gangidi, Adithya and Victoria, Adolfo and Goldstand, Ahuva and Menon, Ajay and Sharma, Ajay and Boesenberg, Alex and Baevski, Alexei and Feinstein, Allie and Kallet, Amanda and Sangani, Amit and Teo, Amos and Yunus, Anam and Lupu, Andrei and Alvarado, Andres and Caples, Andrew and Gu, Andrew and Ho, Andrew and Poulton, Andrew and Ryan, Andrew and Ramchandani, Ankit and Dong, Annie and Franco, Annie and Goyal, Anuj and Saraf, Aparajita and Chowdhury, Arkabandhu and Gabriel, Ashley and Bharambe, Ashwin and Eisenman, Assaf and Yazdan, Azadeh and James, Beau and Maurer, Ben and Leonhardi, Benjamin and Huang, Bernie and Loyd, Beth and De Paola, Beto and Paranjape, Bhargavi and Liu, Bing and Wu, Bo and Ni, Boyu and Hancock, Braden and Wasti, Bram and Spence, Brandon and Stojkovic, Brani and Gamido, Brian and Montalvo, Britt and Parker, Carl and Burton, Carly and Mejia, Catalina and Liu, Ce and Wang, Changhan and Kim, Changkyu and Zhou, Chao and Hu, Chester and Chu, Ching-Hsiang and Cai, Chris and Tindal, Chris and Feichtenhofer, Christoph and Gao, Cynthia and Civin, Damon and Beaty, Dana and Kreymer, Daniel and Li, Daniel and Adkins, David and Xu, David and Testuggine, Davide and David, Delia and Parikh, Devi and Liskovich, Diana and Foss, Didem and Wang, Dingkang and Le, Duc and Holland, Dustin and Dowling, Edward and Jamil, Eissa and Montgomery, Elaine and Presani, Eleonora and Hahn, Emily and Wood, Emily and Le, Eric-Tuan and Brinkman, Erik and Arcaute, Esteban and Dunbar, Evan and Smothers, Evan and Sun, Fei and Kreuk, Felix and Tian, Feng and Kokkinos, Filippos and Ozgenel, Firat and Caggioni, Francesco and Kanayet, Frank and Seide, Frank and Florez, Gabriela Medina and Schwarz, Gabriella and Badeer, Gada and Swee, Georgia and Halpern, Gil and Herman, Grant and Sizov, Grigory and Guangyi and Zhang and Lakshminarayanan, Guna and Inan, Hakan and Shojanazeri, Hamid and Zou, Han and Wang, Hannah and Zha, Hanwen and Habeeb, Haroun and Rudolph, Harrison and Suk, Helen and Aspegren, Henry and Goldman, Hunter and Zhan, Hongyuan and Damlaj, Ibrahim and Molybog, Igor and Tufanov, Igor and Leontiadis, Ilias and Veliche, Irina-Elena and Gat, Itai and Weissman, Jake and Geboski, James and Kohli, James and Lam, Janice and Asher, Japhet and Gaya, Jean-Baptiste and Marcus, Jeff and Tang, Jeff and Chan, Jennifer and Zhen, Jenny and Reizenstein, Jeremy and Teboul, Jeremy and Zhong, Jessica and Jin, Jian and Yang, Jingyi and Cummings, Joe and Carvill, Jon and Shepard, Jon and McPhie, Jonathan and Torres, Jonathan and Ginsburg, Josh and Wang, Junjie and Wu, Kai and U, Kam Hou and Saxena, Karan and Khandelwal, Kartikay and Zand, Katayoun and Matosich, Kathy and Veeraraghavan, Kaushik and Michelena, Kelly and Li, Keqian and Jagadeesh, Kiran and Huang, Kun and Chawla, Kunal and Huang, Kyle and Chen, Lailin and Garg, Lakshya and A, Lavender and Silva, Leandro and Bell, Lee and Zhang, Lei and Guo, Liangpeng and Yu, Licheng and Moshkovich, Liron and Wehrstedt, Luca and Khabsa, Madian and Avalani, Manav and Bhatt, Manish and Mankus, Martynas and Hasson, Matan and Lennie, Matthew and Reso, Matthias and Groshev, Maxim and Naumov, Maxim and Lathi, Maya and Keneally, Meghan and Liu, Miao and Seltzer, Michael L and Valko, Michal and Restrepo, Michelle and Patel, Mihir and Vyatskov, Mik and Samvelyan, Mikayel and Clark, Mike and Macey, Mike and Wang, Mike and Hermoso, Miquel Jubert and Metanat, Mo and Rastegari, Mohammad and Bansal, Munish and Santhanam, Nandhini and Parks, Natascha and White, Natasha and Bawa, Navyata and Singhal, Nayan and Egebo, Nick and Usunier, Nicolas and Mehta, Nikhil and Laptev, Nikolay Pavlovich and Dong, Ning and Cheng, Norman and Chernoguz, Oleg and Hart, Olivia and Salpekar, Omkar and Kalinli, Ozlem and Kent, Parkin and Parekh, Parth and Saab, Paul and Balaji, Pavan and Rittner, Pedro and Bontrager, Philip and Roux, Pierre and Dollar, Piotr and Zvyagina, Polina and Ratanchandani, Prashant and Yuvraj, Pritish and Liang, Qian and Alao, Rachad and Rodriguez, Rachel and Ayub, Rafi and Murthy, Raghotham and Nayani, Raghu and Mitra, Rahul and Parthasarathy, Rangaprabhu and Li, Raymond and Hogan, Rebekkah and Battey, Robin and Wang, Rocky and Howes, Russ and Rinott, Ruty and Mehta, Sachin and Siby, Sachin and Bondu, Sai Jayesh and Datta, Samyak and Chugh, Sara and Hunt, Sara and Dhillon, Sargun and Sidorov, Sasha and Pan, Satadru and Mahajan, Saurabh and Verma, Saurabh and Yamamoto, Seiji and Ramaswamy, Sharadh and Lindsay, Shaun and Lindsay, Shaun and Feng, Sheng and Lin, Shenghao and Zha, Shengxin Cindy and Patil, Shishir and Shankar, Shiva and Zhang, Shuqiang and Zhang, Shuqiang and Wang, Sinong and Agarwal, Sneha and Sajuyigbe, Soji and Chintala, Soumith and Max, Stephanie and Chen, Stephen and Kehoe, Steve and Satterfield, Steve and Govindaprasad, Sudarshan and Gupta, Sumit and Deng, Summer and Cho, Sungmin and Virk, Sunny and Subramanian, Suraj and Choudhury, Sy and Goldman, Sydney and Remez, Tal and Glaser, Tamar and Best, Tamara and Koehler, Thilo and Robinson, Thomas and Li, Tianhe and Zhang, Tianjun and Matthews, Tim and Chou, Timothy and Shaked, Tzook and Vontimitta, Varun and Ajayi, Victoria and Montanez, Victoria and Mohan, Vijai and Kumar, Vinay Satish and Mangla, Vishal and Ionescu, Vlad and Poenaru, Vlad and Mihailescu, Vlad Tiberiu and Ivanov, Vladimir and Li, Wei and Wang, Wenchen and Jiang, Wenwen and Bouaziz, Wes and Constable, Will and Tang, Xiaocheng and Wu, Xiaojian and Wang, Xiaolan and Wu, Xilun and Gao, Xinbo and Kleinman, Yaniv and Chen, Yanjun and Hu, Ye and Jia, Ye and Qi, Ye and Li, Yenda and Zhang, Yilin and Zhang, Ying and Adi, Yossi and Nam, Youngjin and Yu and Wang and Zhao, Yu and Hao, Yuchen and Qian, Yundi and Li, Yunlu and He, Yuzi and Rait, Zach and DeVito, Zachary and Rosnbrick, Zef and Wen, Zhaoduo and Yang, Zhenyu and Zhao, Zhiwei and Ma, Zhiyu. (2024). <strong>The Llama 3 herd of models</strong>. arXiv [cs.AI]</li></ol></section>
+      
+    <nav class="chapter-pager" aria-label="章节导航">
+      <a class="pager-card prev" href="../training/"><span class="pager-dir">← 上一章 (Part 5)</span><span class="pager-title">训练并行化策略</span></a>
+      <a class="pager-card next" href="../inference/"><span class="pager-dir">下一章 (Part 7) →</span><span class="pager-title">Transformer 推理</span></a>
+    </nav>
+  
+    </main>
+
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#01-从-configjson-拆解-llama-3-70b-架构与参数账本">01 从 config.json 拆解 LLaMA 3-70B 架构与参数账本</a></li><li class="toc-h3"><a href="#手算-70b-参数量到底哪一层吃掉了最多权重">手算 70B 参数量：到底哪一层吃掉了最多权重？</a></li><li class="toc-h2"><a href="#02-算力账本从单-token-到-15t-tokens-的集群工期">02 算力账本：从单 Token 到 15T Tokens 的集群工期</a></li><li class="toc-h3"><a href="#交互实验规划-llama-3-全家族8b-70b-405b的算力与工期">交互实验：规划 LLaMA 3 全家族（8B / 70B / 405B）的算力与工期</a></li><li class="toc-h2"><a href="#03-显存账本为什么用大集群为了算力不是为了显存">03 显存账本：为什么用大集群？为了算力，不是为了显存！</a></li><li class="toc-h2"><a href="#04-并行策略裁决在-8960-颗芯片上避开通信悬崖">04 并行策略裁决：在 8,960 颗芯片上避开通信悬崖</a></li><li class="toc-h3"><a href="#候选方案-a纯-fsdp不切序列能行吗">候选方案 A：纯 FSDP（不切序列）能行吗？</a></li><li class="toc-h3"><a href="#候选方案-b放开序列并行fsdp-沿-batch-sequence-切满-8960-路能行吗">候选方案 B：放开序列并行（FSDP 沿 Batch + Sequence 切满 8,960 路）能行吗？</a></li><li class="toc-h3"><a href="#候选方案-c混合-fsdp-张量并行tp能否力挽狂澜">候选方案 C：混合 FSDP + 张量并行（TP）能否力挽狂澜？</a></li><li class="toc-h3"><a href="#交互实验亲手调节并行切分观察显存与局部-batch-的实时权衡">交互实验：亲手调节并行切分，观察显存与局部 Batch 的实时权衡</a></li><li class="toc-h2"><a href="#05-进阶演练多-pod-扩展与-llama-3-405b">05 进阶演练：多 Pod 扩展与 LLaMA 3-405B</a></li></ul></aside>
+  </div>
+
+  <div class="lightbox" id="imgLightbox" hidden>
+    <img id="lightboxImg" src="" alt="" />
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+  <script src="../../assets/guide-widgets.js"></script>
+</body>
+</html>

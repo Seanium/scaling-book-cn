@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>你必须懂的 Transformer 数学 · 交互精学版 · 如何扩展你的模型</title>
+  <meta name="description" content="参数量、6ND 算力、KV Cache、GQA、FlashAttention 与 MoE" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['$', '$'], ['\\(', '\\)']],
+        displayMath: [['$$', '$$'], ['\\[', '\\]']],
+        processEscapes: true,
+        tags: 'ams'
+      },
+      options: {
+        skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+      }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">如何扩展你的模型<span>✨ 交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">✨ 交互精学版</a>
+        <a href="../../transformers/" class="">📖 完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://jax-ml.github.io/scaling-book/transformers/" target="_blank" rel="noopener">原文 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/scaling-book-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看本项目 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航">
+      <div class="sidebar-group-title">概览与基础</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link" href="../roofline/"><span class="nav-part">P1</span><span>屋顶线 Roofline</span></a>
+<a class="nav-link" href="../tpus/"><span class="nav-part">P2</span><span>理解 TPU 架构</span></a>
+<a class="nav-link" href="../sharding/"><span class="nav-part">P3</span><span>分片矩阵乘法</span></a>
+<div class="sidebar-group-title">训练与扩展</div>
+<a class="nav-link active" href="../transformers/"><span class="nav-part">P4</span><span>Transformer 数学</span></a>
+<a class="nav-link" href="../training/"><span class="nav-part">P5</span><span>训练并行化策略</span></a>
+<a class="nav-link" href="../applied-training/"><span class="nav-part">P6</span><span>实战：训练 LLaMA 3</span></a>
+<div class="sidebar-group-title">推理与实战</div>
+<a class="nav-link" href="../inference/"><span class="nav-part">P7</span><span>Transformer 推理</span></a>
+<a class="nav-link" href="../applied-inference/"><span class="nav-part">P8</span><span>实战：部署 LLaMA 3</span></a>
+<div class="sidebar-group-title">工程与延伸</div>
+<a class="nav-link" href="../profiling/"><span class="nav-part">P9</span><span>性能剖析 Profiling</span></a>
+<a class="nav-link" href="../jax-stuff/"><span class="nav-part">P10</span><span>用 JAX 编程 TPU</span></a>
+<a class="nav-link" href="../conclusion/"><span class="nav-part">P11</span><span>总结与延伸阅读</span></a>
+<a class="nav-link" href="../gpus/"><span class="nav-part">P12</span><span>理解 GPU 架构</span></a>
+    </aside>
+
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 4 · 交互精学版 · Visual Guide</div>
+        <h1 class="chapter-title">你必须懂的 Transformer 数学</h1>
+        <p class="chapter-subtitle">参数量、6ND 算力、KV Cache、GQA、FlashAttention 与 MoE</p>
+        <div class="chapter-meta">
+          <span>原著：Google DeepMind（Austin et al., 2025）</span>
+          <span>·</span>
+          <a href="../../transformers/">切换至本章完整逐字译文版 →</a>
+          <span>·</span>
+          <a href="https://jax-ml.github.io/scaling-book/transformers/" target="_blank" rel="noopener">英文原版 ↗</a>
+        </div>
+      </header>
+
+      <article class="prose">
+        <div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">① 6ND 训练算力法则</div>
+    <p>单个矩阵乘法的前向传播消耗 $2NPM$ FLOPs，反向传播计算参数与激活梯度消耗 $4NPM$ FLOPs；全模型汇总后，每 token 训练消耗约 $6P$ FLOPs。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">② T &gt; 8D 计算拐点</div>
+    <p>MLP 与线性投影在常规上下文中占据算力主导。按标准配置推导，仅当序列长度满足 $T &gt; 8D$ 时，点积注意力的二次方 FLOPs 才会反超矩阵乘法。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">③ KV Cache 与 GQA/MQA</div>
+    <p>推理阶段 KV Cache 的张量形状为 $[2, S, L, K, H]$，总字节数为 $2BSLKH \cdot b_{\text{kv}}$。通过 GQA/MQA 降低 KV 头数 $K \ll N$，可按比例 $G = N/K$ 线性压缩显存。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">④ MoE、重计算与 FlashAttention</div>
+    <p>MoE 将总参数量与单 token 激活量解耦；梯度检查点以额外 $2P$ 重算 FLOPs 换取 $20\times$ 激活显存缩减；FlashAttention 借由在线 Softmax 重缩放消除 $O(S^2)$ HBM 读写。</p>
+  </div>
+</div>
+<blockquote>
+<p><strong>本章导读</strong>：本章从底层的点积与张量缩并出发，逐行推导现代解码器 Transformer 的参数量、前向/反向 FLOPs（$6ND$ 法则）、注意力与 MLP 的算力交叉点（$T > 8D$）、KV Cache 显存公式，以及 MoE、梯度检查点与 FlashAttention 在线 Softmax 的精确代数形式。</p>
+</blockquote>
+<hr>
+<h2 id="01-点积张量缩并与-6nd-推导"><span class="step-badge">01</span> 点积、张量缩并与 6ND 推导</h2>
+<p>现代神经网络的绝大多数浮点运算（FLOPs）都表现为<strong>张量缩并（Tensor Contraction）</strong>。我们先定义向量 $x, y$ 与矩阵 $A, B$ 的形状：</p>
+<p>\[
+\def \red#1{\textcolor{red}{#1}}
+\def \green#1{\textcolor{green}{#1}}
+\def \blue#1{\textcolor{blue}{#1}}
+\def \purple#1{\textcolor{purple}{#1}}
+\def \orange#1{\textcolor{orange}{#1}}
+\def \gray#1{\textcolor{gray}{#1}}
+
+\begin{array}{cc}
+\textrm{array}  & \textrm{shape} \\ \hline
+x               & \textrm{[P]}   \\
+y               & \textrm{[P]}   \\
+A               & \textrm{[N, P]} \\
+B               & \textrm{[P, M]} \\
+\hline
+\end{array}
+\]</p>
+<p>从一维到高维，FLOPs 的计数遵循统一规则：</p>
+<ul>
+<li><strong>点积</strong> $x \cdot y = \sum_{p=1}^P x_p y_p$：执行 $P$ 次乘法与 $P$ 次加法（严格为 $P-1$ 次加法，大维度下忽略 $-1$），总计 <strong>$2P$ FLOPs</strong>。</li>
+<li><strong>矩阵-向量乘法</strong> $Ax$：对 $A$ 的 $N$ 行分别与 $x$ 做长度为 $P$ 的点积，总计 <strong>$2NP$ FLOPs</strong>。</li>
+<li><strong>矩阵-矩阵乘法</strong> $AB$：对 $B$ 的 $M$ 列分别执行矩阵-向量乘法，总计 <strong>$2NPM$ FLOPs</strong>。</li>
+<li><strong>一般张量缩并</strong>：对任意高维张量 $C$ 与 $D$，若部分轴为<span style="color:red"><strong>缩并维度（Contracting）</strong></span>、部分轴为<span style="color:blue"><strong>批处理维度（Batching）</strong></span>（例如 $C[\blue{GH}IJ\red{KL}] \cdot D[\blue{GH}MN\red{KL}]$），则总 FLOPs 等于所有出现过的维度长度乘积的 <strong>2 倍</strong>，其中批处理维度与缩并维度<strong>仅各计一次</strong>（上例为 $2\blue{GH}IJMN\red{KL}$）。若不存在缩并维度（仅为逐元素相乘），则没有系数 2。<button type="button" class="fn-ref" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> <b>缩并维度（Contracting dimensions）</b>是指运算过程中会被求和消去的轴（同时出现在两个输入中，但不会出现在输出中），例如矩阵乘法中的内维。<b>批处理维度（Batching dimensions）</b>是指同时出现在两个输入中并原样保留到输出的共享轴；它们用于索引彼此独立的子问题，因此在统计 FLOPs 时不会重复相乘。用 einsum 的语言来说：同时出现在两个输入和输出中的标签是批处理维度；同时出现在两个输入但未出现在输出中的标签是缩并维度。</span></li>
+</ul>
+<p>\[
+\begin{array}{ccc}
+\textrm{Operation} & \textrm{FLOPs} & \textrm{Data (elements)} \\
+\hline
+x \cdot y  & 2P   & 2P      \\
+A x        & 2NP  & NP + P  \\
+AB         & 2NPM & NP + PM \\
+[c_0,\dots,c_N] \cdot [d_0,\dots,d_N] &
+2 \prod c_i \times \prod_{\substack{d_j \notin \blue{BATCH} \\ d_j \notin \red{CONTRACT}}} d_j
+&
+  \prod c_i + \prod d_j \\
+\hline
+\end{array}
+\]</p>
+<div class="intuition-box"><header class="box-label">核心直觉 · 立方计算与平方访存</header>
+<p>当矩阵维度均为 $N$ 时，矩阵乘法 $AB$ 的计算量按 $2N^3 = O(N^3)$ 增长，而输入数据量按 $2N^2 = O(N^2)$ 增长，二者的比值（算术强度）随维度线性增大：</p>
+<p>\[\text{Arithmetic Intensity} = \frac{2N^3}{2N^2 \cdot b} = \frac{N}{b} \propto O(N)\]</p>
+<p>这意味着随着模型宽度与批量规模扩大，矩阵乘法越容易达到硬件算力上限（Compute-Saturated）。这是主流大模型架构以矩阵乘法为核心的根本硬件原因。</p>
+</div>
+<figure class="book-figure"><img src="../../assets/img/matmul-flops.gif" alt="图：张量缩并 FLOPs 计算示意——将所有独立维度的长度相乘并乘以系数 2（乘加运算），缩并维度与批处理维度各计一次。" loading="lazy" /><figcaption><b>图：</b>张量缩并 FLOPs 计算示意——将所有独立维度的长度相乘并乘以系数 2（乘加运算），缩并维度与批处理维度各计一次。</figcaption></figure>
+<h3 id="逐步推导为什么训练算力是前向的-3-倍2p-4p-6p">逐步推导：为什么训练算力是前向的 3 倍（$2P + 4P = 6P$）？</h3>
+<p>设输入激活矩阵为 $A \in \mathbb{R}^{N \times P}$（$N$ 为当前批次的 token 总数），权重矩阵为 $B \in \mathbb{R}^{P \times M}$（参数量 $P_{\text{param}} = PM$），线性层输出为 $C = AB \in \mathbb{R}^{N \times M}$。在反向传播到达本层时，已知损失函数 $L$ 对输出的梯度 $\frac{\partial L}{\partial C} \in \mathbb{R}^{N \times M}$。</p>
+<div class="formula-card"><header class="box-label">逐步推导 · 单线性层前向 + 反向完整 FLOPs 核算</header>
+<p><strong>步骤 1 — 前向传播（Forward Pass）</strong></p>
+<p>\[C[N, M] = A[N, \red{P}] \cdot B[\red{P}, M] \implies \text{FLOPs}_{\text{fwd}} = 2NPM\]</p>
+<p><strong>步骤 2 — 反向传播之一：求权重梯度 $\frac{\partial L}{\partial B}$（用于更新参数 $B$）</strong></p>
+<p>由矩阵微积分链式法则，将 $A$ 转置为 $A^T[P, N]$ 并沿维度 $N$ 缩并：</p>
+<p>\[\frac{\partial L}{\partial B}[P, M] = A^T[P, \red{N}] \cdot \left(\frac{\partial L}{\partial C}\right)[\red{N}, M] \implies \text{FLOPs}_{\nabla B} = 2PNM = 2NPM\]</p>
+<p><strong>步骤 3 — 反向传播之二：求激活梯度 $\frac{\partial L}{\partial A}$（用于继续向前一层反传）</strong></p>
+<p>将 $B$ 转置为 $B^T[M, P]$ 并沿维度 $M$ 缩并：</p>
+<p>\[\frac{\partial L}{\partial A}[N, P] = \left(\frac{\partial L}{\partial C}\right)[N, \red{M}] \cdot B^T[\red{M}, P] \implies \text{FLOPs}_{\nabla A} = 2NMP = 2NPM\]</p>
+<p><strong>步骤 4 — 汇总训练总算力</strong></p>
+<p>\[\begin{align*}
+\text{FLOPs}_{\text{train}} &= \underbrace{2NPM}_{\text{Forward}} + \underbrace{(2NPM + 2NPM)}_{\text{Backward} = 4NPM} \\
+&= 6NPM = 6 \cdot \underbrace{N}_{\text{tokens}} \cdot \underbrace{(PM)}_{\text{params } P_{\text{param}}}
+\end{align*}\]</p>
+<p>按单 token 计：前向传播为 <strong>$2P_{\text{param}}$ FLOPs/token</strong>，反向传播为 <strong>$4P_{\text{param}}$ FLOPs/token</strong>，训练总计精确为 <strong>$6P_{\text{param}}$ FLOPs/token</strong>。</p>
+</div>
+<hr>
+<h2 id="02-transformer-架构与单字母维度约定"><span class="step-badge">02</span> Transformer 架构与单字母维度约定</h2>
+<p>我们不再从头介绍 Transformer 原理（如需回顾可参阅 <a href="https://jalammar.github.io/illustrated-transformer/">The Illustrated Transformer</a> 与<a href="https://arxiv.org/abs/1706.03762">原始 Transformer 论文</a>），而是直接建立全书通用的<strong>单字母张量维度符号体系</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">符号</th>
+<th style="text-align:left">维度定义</th>
+<th style="text-align:left">典型量级参考（LLaMA-3 70B）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>$B$</strong></td>
+<td style="text-align:left">批次大小（Batch Size，序列条数）</td>
+<td style="text-align:left">$1 \sim 1024+$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>$T$ / $S$</strong></td>
+<td style="text-align:left">Query 序列长度 / Key-Value 序列长度（自注意力中 $T=S$，解码步 $T=1$）</td>
+<td style="text-align:left">$4\text{K} \sim 128\text{K}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>$D$</strong></td>
+<td style="text-align:left">模型隐藏维度（$d_{\text{model}}$）</td>
+<td style="text-align:left">$8192$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>$F$</strong></td>
+<td style="text-align:left">MLP 隐层宽度（$d_{\text{ff}}$，典型值为 $3.5D \sim 4D$）</td>
+<td style="text-align:left">$28672$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>$N$ / $K$</strong></td>
+<td style="text-align:left">Query 头数 / Key-Value 头数（GQA 要求 $K \mid N$，分组比 $G = N/K$）</td>
+<td style="text-align:left">$N=64,\; K=8,\; G=8$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>$H$</strong></td>
+<td style="text-align:left">单个注意力头的维度（通常满足 $NH = D$）</td>
+<td style="text-align:left">$128$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>$L$</strong></td>
+<td style="text-align:left">Transformer 层数</td>
+<td style="text-align:left">$80$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>$V$</strong></td>
+<td style="text-align:left">词表大小（Vocabulary Size）</td>
+<td style="text-align:left">$32\text{K} \sim 128\text{K}$</td>
+</tr>
+</tbody>
+</table></div>
+<p>下图给出了标准解码器（Decoder）Transformer 单层从上到下的完整张量形状变换：</p>
+<figure class="book-figure"><img src="../../assets/img/transformer-diagram.png" alt="图：标准 Transformer 单层的数据流与张量形状。红色标注缩并维度，蓝色标注批处理维度。每个算子的左上方为输入形状、右上方为权重形状、下方为输出形状（例如门控 einsum 的输入形状为 BTD，权重形状为 DF）。" loading="lazy" /><figcaption><b>图：</b>标准 Transformer 单层的数据流与张量形状。红色标注缩并维度，蓝色标注批处理维度。每个算子的左上方为输入形状、右上方为权重形状、下方为输出形状（例如门控 einsum 的输入形状为 BTD，权重形状为 DF）。</figcaption></figure>
+<p>现代 LLM 相对原始架构有三个关键设计变体，直接影响参数量与访存账本：</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>① 门控 einsum（SwiGLU / GLU）<a class="cite-ref" href="#ref-glu" title="GLU Variants Improve Transformer">[Shazeer, 2020]</a></h4>
+<p>将升维投影拆为两个并行矩阵 $W_{\text{In1}}, W_{\text{In2}} \in \mathbb{R}^{D \times F}$，经激活函数后逐元素相乘实现<a href="https://arxiv.org/abs/2002.05202">门控机制</a>。</p>
+<ul>
+<li><strong>单层 MLP 参数</strong>：$3DF$（经典双矩阵 MLP 为 $2DF$，工程上常放大 $F$ 以保持总参数量一致）。</li>
+<li><strong>应用</strong>：LLaMA、DeepSeek 等现代模型的主流选择。</li>
+</ul>
+</div>
+<div class="compare-card"><h4>② MHA / GQA / MQA 注意力头配置</h4>
+<ul>
+<li><strong>MHA</strong>：$K = N$，每个 Q 头对应独立的 K、V 头。</li>
+<li><strong><a href="https://arxiv.org/abs/1911.02150">MQA</a></strong> <a class="cite-ref" href="#ref-mqa" title="Fast Transformer decoding: One write-head is all you need">[Shazeer, 2019]</a>：$K = 1$，所有 $N$ 个 Q 头共享 1 组 K、V。</li>
+<li><strong><a href="https://arxiv.org/abs/2305.13245">GQA / GMQA</a></strong> <a class="cite-ref" href="#ref-gmqa" title="GQA: Training generalized multi-query transformer models from multi-head checkpoints">[Ainslie et al., 2023]</a>：$K$ 整除 $N$，每 $G = N/K$ 个 Q 头共享 1 组 K、V。</li>
+<li><em>注</em>：自注意力满足 $T = S$；交叉注意力中 $T$ 与 $S$ 可以不同。</li>
+</ul>
+</div>
+<div class="compare-card"><h4>③ Pre-Norm 与 Post-Norm</h4>
+<ul>
+<li><strong>Pre-Norm</strong>（上图结构，如 LLaMA-3）：LayerNorm 位于残差分支内部，写作 <code>x + attn(norm(x))</code>，梯度流更稳定。</li>
+<li><strong>Post-Norm</strong>（原始论文）：LayerNorm 位于残差相加之后，写作 <code>norm(x + attn(x))</code>。</li>
+</ul>
+</div>
+</div>
+<hr>
+<h2 id="03-逐层参数量flops-与-t-8d-拐点推导"><span class="step-badge">03</span> 逐层参数量、FLOPs 与 $T > 8D$ 拐点推导</h2>
+<p>下面先逐项核算 <strong>Transformer 单层</strong>的参数量与<strong>训练 FLOPs</strong>（单次前向推理 FLOPs 严格为训练 FLOPs 的 $1/3$）。</p>
+<h3 id="1-mlp-块">1. MLP 块</h3>
+<p>包含两次升维矩阵乘法、一次逐元素门控组合（$O(BTF)$，一阶近似可忽略）以及一次降维输出矩阵乘法：</p>
+<p>\[
+\begin{array}{ccc}
+\textrm{operation} & \textrm{train FLOPs} & \textrm{params} \\
+\hline \\
+A[B,T,\red{D}] \cdot W_{in1}[\red{D}, F] & 6BTDF & DF \\[10pt]
+A[B,T,\red{D}] \cdot W_{in2}[\red{D}, F] & 6BTDF & DF \\[10pt]
+\sigma\left(A_{in1}\right)[B,T, F] * A_{in2}[B,T, F] & \gray{O(BTF)} & - \\[10pt]
+A[B,T,\red{F}] \cdot W_{out}[\red{F}, D] & 6BTDF & DF \\[10pt]
+\hline \\
+\textbf{单层 MLP 合计} & \approx 18BTDF & 3DF
+\end{array}
+\]</p>
+<h3 id="2-注意力层qkvo-投影-点积注意力">2. 注意力层（QKVO 投影 + 点积注意力）</h3>
+<p>对于通用的分组查询注意力（GQA，假设 $Q, K, V$ 共享单头维度 $H$），先核算四个线性投影矩阵乘法：</p>
+<p>\[
+\begin{array}{ccc}
+\textrm{operation} & \textrm{train FLOPs} & \textrm{params} \\
+\hline \\
+A[B,T,\red{D}] \cdot W_{Q}[\red{D}, N, H] & 6BTDNH & DNH \\[10pt]
+A[B,T,\red{D}] \cdot W_{K}[\red{D}, K, H] & 6BTDKH & DKH \\[10pt]
+A[B,T,\red{D}] \cdot W_{V}[\red{D}, K, H] & 6BTDKH & DKH \\[10pt]
+A[B,T,\red{N}, \red{H}] \cdot W_{O}[\red{N}, \red{H}, D] & 6BTDNH & DNH \\[10pt]
+\hline \\
+\textbf{QKVO 投影合计} & 12BTD(N+K)H & 2D(N+K)H
+\end{array}
+\]</p>
+<p>再核算无参数的<strong>点积注意力（Dot-Product Attention）</strong>。利用 $N = KG$，将 $Q$ 视图写为 $[B, T, K, G, H]$，沿批处理维度 $\blue{B}, \blue{K}$ 并行执行 $Q \cdot K^T$、沿 $S$ 维的 Softmax 以及概率矩阵与 $V$ 的乘积：</p>
+<p>\[
+\begin{array}{cc}
+\textrm{operation} & \textrm{train FLOPs} \\
+\hline \\[3pt]
+Q[\blue{B}, T, \blue{K}, G, \red{H}] \cdot K[\blue{B}, S, \blue{K}, \red{H}]
+& 6BTSKGH = 6BTSNH  \\[3pt]
+\textrm{softmax}_S \;\; L[B, T, S, K, G] & \gray{O(BTSKG) = O(BTSN)} \\[3pt]
+S[\blue{B}, T, \red{S}, \blue{K}, G] \cdot V[\blue{B}, \red{S}, \blue{K}, H]
+& 6BTSKGH = 6BTSNH \\[3pt]
+\hline \\
+\textbf{点积注意力合计} & \approx 12BTSNH = 12BT^2NH \\
+\end{array}
+\]</p>
+<blockquote>
+<p><strong>注 [因果掩码 Causal Masking]</strong>：现代解码器模型采用因果掩码（仅计算下三角位置 $j \le i$），使点积注意力的理论有效 FLOPs <strong>减半</strong>（从 $12BT^2NH$ 降至 $6BT^2NH$）。但在实际执行中，必须使用跳过上三角计算的专用注意力核函数，而非朴素的稠密 einsum，才能真正兑现这一半的计算量缩减。</p>
+</blockquote>
+<h3 id="3-其他运算layernorm-与反嵌入">3. 其他运算（LayerNorm 与反嵌入）</h3>
+<p>每层通常包含 2 个 LayerNorm（分别在 Attention 与 MLP 之前），开销为 $O(BTD)$；模型末端存在全模型仅执行一次的反嵌入（Unembedding）线性投影：</p>
+<p>\[
+\begin{array}{ccc}
+\textsf{operation} & \textsf{train FLOPs} & \textsf{params} \\
+\hline \\
+2 \times \textrm{layernorm}_D \;\; A[B,T,\red{D}] & \gray{O\left(BTD\right)} & \gray{2D} \\[10pt]
+A[B,T,\red{D}] \cdot W_{unembed}[\red{D}, V] & 6BTDV & DV \\
+\end{array}
+\]</p>
+<h3 id="4-汇总全模型-6nd-法则与-t-8d-拐点逐步推导">4. 汇总：全模型 6ND 法则与 $T > 8D$ 拐点逐步推导</h3>
+<p>当上下文较短、可忽略点积注意力项时，将 $L$ 层所有矩阵乘法的训练 FLOPs 相加并提取公因式 $6BT$：</p>
+<div class="formula-card"><header class="box-label">逐步推导 · 稠密 Transformer 的 6ND 法则</header>
+<p>\[\begin{align*}
+\text{Train FLOPs}_{\text{matmuls}} &= \bigl(18BTDF + 12BTD(N+K)H\bigr) L \\
+&= 6BT \cdot \bigl(3DF + 2D(N+K)H\bigr) L \\
+&= 6 \cdot \underbrace{(BT)}_{\text{num tokens}} \cdot \underbrace{\bigl(3DF + 2D(N+K)H\bigr)L}_{\text{layer parameter count } N_{\text{param}}}
+\end{align*}\]</p>
+<p>加上末端反嵌入层：$6BTDV = 6 \cdot (BT) \cdot (DV)$，依然精确满足 $6 \cdot \text{num tokens} \cdot \text{parameter count}$。</p>
+</div>
+<p>现在纳入点积注意力，精确推导<strong>点积注意力 FLOPs 反超所有矩阵乘法 FLOPs 的序列长度临界点</strong>。取标准 MHA 配置：$F = 4D$、$NH = D$、$K = N$、自注意力 $S = T$：</p>
+<div class="formula-card"><header class="box-label">逐步推导 · 注意力与线性层 FLOPs 交叉点（T &gt; 8D）</header>
+<p><strong>步骤 1 — 展开单层线性矩阵乘法总 FLOPs（含 MLP 与 QKVO 投影）</strong></p>
+<ul>
+<li>MLP 块（代入 $F = 4D$）：$18BTDF = 18BTD(4D) = 72BTD^2$</li>
+<li>QKVO 投影（代入 $K = N$ 与 $NH = D$）：$12BTD(N+K)H = 24BTDNH = 24BTD^2$</li>
+<li>线性层合计：$72BTD^2 + 24BTD^2 = 96BTD^2$</li>
+</ul>
+<p><strong>步骤 2 — 展开单层点积注意力 FLOPs（代入 $S = T$ 与 $NH = D$）</strong></p>
+<p>\[\text{Attention FLOPs} = 12BT^2NH = 12BT^2D\]</p>
+<p><strong>步骤 3 — 求比值并化简</strong></p>
+<p>\[\frac{\textrm{Attention FLOPs}}{\textrm{Matmul FLOPs}} = \frac{12BT^2D}{96BTD^2} = \frac{12 \cdot T}{96 \cdot D} = \frac{T}{8D}\]</p>
+<p>令比值大于 $1$，即得临界条件：</p>
+<p>\[\frac{T}{8D} > 1 \iff \mathbf{T > 8D}\]</p>
+<p><em>延伸验证</em>：① 若使用 GQA（$K \ll N$），QKVO 投影从 $24BTD^2$ 降至接近 $12BTD^2$，分母变为 $\approx 84BTD^2$，临界点略降至 $T > 7D$；② 若因果掩码通过专用核函数将有效点积注意力减半为 $6BT^2D$，则比值变为 $\frac{T}{16D}$，临界点进一步推迟至 $T > 16D$。</p>
+</div>
+<div class="intuition-box"><header class="box-label">核心直觉 · 宽度越大，二次方注意力占比越低</header>
+<p>上述比值 $\frac{T}{8D}$ 表明：随着模型宽度 $D$ 增大，线性层 FLOPs 按 $O(D^2)$ 增长，而点积注意力仅按 $O(D)$ 增长，因此大模型中注意力的相对占比反而更低：</p>
+<ul>
+<li>当 $D \approx 8192$ 时，临界长度在 <strong>$T \approx 64\text{K}$ tokens</strong>；</li>
+<li>当模型较小（如 Gemma-27B，$D = 4608$）时，临界长度下降至 <strong>$T \approx 37\text{K}$ tokens</strong>。<button type="button" class="fn-ref" data-fn="2" aria-label="注释 2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> 请注意，一些现代开源模型引入了局部注意力（Local Attention）或其他优化手段，降低了注意力开销，从而改变了这一屋顶线比例。</span></li>
+</ul>
+<p>至于长上下文带来的显存与访存瓶颈，将在<a href="#appendix-a-how-does-flash-attention-work">附录 A</a>通过 FlashAttention 展开分析。</p>
+</div>
+<h3 id="标准-mha-transformer-单层账本汇总表">标准 MHA Transformer 单层账本汇总表</h3>
+<p>设采用标准 MHA（批次 $B$、词表 $V$、序列长度 $T$、模型维度 $D = d_{\text{model}}$、前馈维度 $F = d_{\text{ff}}$）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">组件（Component）</th>
+<th style="text-align:left">单层参数量（Params per layer）</th>
+<th style="text-align:left">单层训练 FLOPs（Training FLOPs per layer）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>MLP（SwiGLU 三矩阵）</strong></td>
+<td style="text-align:left">$3DF$</td>
+<td style="text-align:left">$18BTDF$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Attention（MHA）</strong></td>
+<td style="text-align:left">$4DNH$</td>
+<td style="text-align:left">$24BTDNH + 12BT^2NH$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>其他（LayerNorm）</strong></td>
+<td style="text-align:left">$2D$</td>
+<td style="text-align:left">$O(BTD)$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>词表（Vocab，全模型总计）</strong></td>
+<td style="text-align:left">$DV$（非逐层）</td>
+<td style="text-align:left">$12BTDV$</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="04-推理阶段的-kv-cache-核算与交互计算器"><span class="step-badge">04</span> 推理阶段的 KV Cache 核算与交互计算器</h2>
+<p>如<a href="../inference">第 7 章</a>将详细分析的，LLM 推理分为两个计算特征截然不同的阶段：</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>预填充（Prefill）</h4>
+<p>一次性并行处理完整输入 Prompt（$T = S$），计算每一层的 Key 与 Value 投影张量并写入 <strong>KV Cache</strong> 以供后续复用。该阶段算术强度高，通常处于算力受限区。</p>
+</div>
+<div class="compare-card"><h4>生成（Generation / Decode）</h4>
+<p>将多个请求的 KV Cache 组织为批次，每步仅对单个新 token（$T = 1$）执行前向传播并读取全部历史 KV。该阶段算术强度极低，高度受限于 HBM 容量与带宽。</p>
+</div>
+</div>
+<h3 id="逐步推导kv-cache-显存占用公式">逐步推导：KV Cache 显存占用公式</h3>
+<div class="formula-card"><header class="box-label">逐步推导 · KV Cache 张量维度与字节数</header>
+<ol>
+<li><strong>单层、单条序列</strong>：注意力层需缓存长度为 $S$ 的历史 Key 张量 $[S, K, H]$ 与 Value 张量 $[S, K, H]$，合计 $2 \cdot S \cdot K \cdot H$ 个元素。</li>
+<li><strong>全模型（$L$ 层）单条序列</strong>：沿层维度堆叠，KV Cache 形状为 <strong>$[2, S, L, K, H]$</strong>，元素总数为 $2SLKH$。</li>
+<li><strong>批次大小 $B$、每元素占 $b_{\text{kv}}$ 字节</strong>（bf16 取 $b_{\text{kv}} = 2$，int8/fp8 取 $b_{\text{kv}} = 1$）：</li>
+</ol>
+<p>\[\text{KV Cache Bytes} = 2 \cdot B \cdot S \cdot L \cdot K \cdot H \cdot b_{\text{kv}}\]</p>
+<p><strong>数值算例</strong>：设中大型 MHA 模型满足 $S = 8192 = 2^{13}$、$L = 64 = 2^6$、$KH = NH = D = 8192 = 2^{13}$，采用 int8 存储（$b_{\text{kv}} = 1$），则<strong>单条序列（$B=1$）</strong>的 KV Cache 体积为：</p>
+<p>\[2^1 \times 2^{13} \times 2^6 \times 2^{13} = 2^{33}\text{ Bytes} = 8 \times 2^{30}\text{ Bytes} = \mathbf{8\text{ GiB}}\]</p>
+<p>若改为 bf16 存储，单条序列即高达 <strong>16 GiB</strong>。利用 GQA/MQA 将 KV 头数设为 $K = N / G$（$K \ll N$），KV Cache 显存体积严格按分组因子 $G$ 等比例缩小（例如 LLaMA-3 70B 中 $N=64, K=8 \Rightarrow G = 8\times$ 压缩）。</p>
+</div>
+<p>在下方交互计算器中切换 LLaMA-3 8B / 70B / 405B，调节序列长度 $S$、并发批次 $B$ 与 KV 精度，直接观察参数显存、KV Cache 显存与 Attention FLOPs 占比的量化变化：</p>
+<div class="interactive-widget" data-widget="transformer-math"></div>
+<hr>
+<h2 id="05-进阶架构数学混合专家moe与梯度检查点"><span class="step-badge">05</span> 进阶架构数学：混合专家（MoE）与梯度检查点</h2>
+<h3 id="1-稀疏性与混合专家模型moeshazeer-et-al-2017">1. 稀疏性与混合专家模型（MoE）<a class="cite-ref" href="#ref-moe" title="Outrageously large neural networks: The Sparsely-Gated Mixture-of-experts layer">[Shazeer et al., 2017]</a></h3>
+<p>在一阶近似下，<strong>MoE 模型等价于将标准 Transformer 每层的单个稠密 MLP 替换为 $E$ 个独立 MLP（专家）</strong>，并由门控路由器对每个 token 动态选择激活其中的 $k$ 个专家（满足 $k \ll E$）。</p>
+<ul>
+<li><strong>稀疏度（Sparsity）</strong>：定义为 $E / k$，工程中常取 $8 \sim 64$（例如 <a href="https://arxiv.org/pdf/2412.19437">DeepSeek-V3</a> 等效于 $E = 256,\; k = 8$，稀疏度为 $32$）。</li>
+<li><strong>参数与算力解耦</strong>：相比单个专家，MoE 层的总参数量扩大了 $O(E)$ 倍（$3EDF$），而单 token 实际触发的激活参数与 FLOPs 仅乘以 $k$（单层训练约 $18kBTDF$）。</li>
+<li><strong>新增通信开销</strong>：MoE 在专家层前后各引入一次 <code>AllToAll</code> 集体通信，分别用于将 token 发送至目标专家所在设备以及将专家输出路由回原设备。<button type="button" class="fn-ref" data-fn="3" aria-label="注释 3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> 严格来说，只有当我们沿着与专家并行相同的网格轴进行数据分片或序列分片时，才会触发这种通信。</span> 如<a href="../sharding">Part 3</a>所推导的，在单条双向环形互联轴上，一次 <code>AllToAll</code> 的通信代价仅为同数据量 <code>AllGather</code> 的 <strong>1/4</strong>。</li>
+</ul>
+<figure class="book-figure img-small"><img src="../../assets/img/moe.png" alt="图：含 $n$ 个专家的 MoE 层结构。门控路由器将每个 token 路由至 $k$ 个专家，并对这 $k$ 个 MLP 的输出加权求和。总参数量是单个专家的 $n$ 倍，单 token 仅激活其中的 $k$ 个专家。图片来源。" loading="lazy" /><figcaption><b>图：</b>含 $n$ 个专家的 MoE 层结构。门控路由器将每个 token 路由至 $k$ 个专家，并对这 $k$ 个 MLP 的输出加权求和。总参数量是单个专家的 $n$ 倍，单 token 仅激活其中的 $k$ 个专家。<a href="https://deepgram.com/learn/mixture-of-experts-ml-model-guide">图片来源</a>。</figcaption></figure>
+<h3 id="2-梯度检查点gradient-checkpointing-rematerialization">2. 梯度检查点（Gradient Checkpointing / Rematerialization）</h3>
+<p>反向传播本质上是以显存换算力的动态规划算法：为了避免从头重算带来的 $O(n_{\text{layers}}^2)$ FLOPs，它选择消耗 <strong>$O(n_{\text{layers}})$ 显存</strong>保存前向传播的中间激活值。</p>
+<p>例如，对于复合函数 $f(x) = \exp(g(x))$，其导数为：</p>
+<p>\[\frac{df}{dx} = \exp\bigl(g(x)\bigr) \cdot \frac{dg}{dx}\]</p>
+<p>若要在反向传播中避免任何重算，前向时就必须同时保存 $g(x)$ 与 $\exp(g(x))$。清点 Transformer 单层的所有中间节点，每层约需保存 <strong>20 份</strong>形状为 $[B, T, D]$ 的激活张量。以全局批次 token 数 $B \cdot T = 4\text{M}$、$L = 64$ 层、$D = 8192$、bf16（2 字节）核算全量激活显存：</p>
+<p>\[\text{Activation Bytes} = 2 \times 20 \times (4 \times 10^6) \times 8192 \times 64 \approx 8.39 \times 10^{13}\text{ Bytes} \approx \mathbf{84\text{ TB}}\]</p>
+<p>为控制显存占用，工程中通过<strong>重物化（Rematerialization）</strong>只保留部分检查点，其余中间值在反向传播时重新前向计算（在 JAX 中使用 <a href="https://jax.readthedocs.io/en/latest/_autosummary/jax.checkpoint.html"><code>jax.remat</code> / <code>jax.checkpoint</code></a> 控制）：</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>策略 A：块级重计算（Block Remat）</h4>
+<ul>
+<li><strong>保存内容</strong>：每层仅保存 <strong>1 份</strong>输入激活检查点。</li>
+<li><strong>显存开销</strong>：上述算例从 $84\text{ TB}$ 降至 $84 / 20 = \mathbf{4.2\text{ TB}}$（压缩 $20\times$）。</li>
+<li><strong>算力开销</strong>：反向时需重算完整前向传播（额外 $+2P$ FLOPs/token），总训练算力由 $6 \cdot P \cdot N_{\text{tok}}$ 增至约 <strong>$8 \cdot P \cdot N_{\text{tok}}$</strong>（$+33\%$）。</li>
+</ul>
+</div>
+<div class="compare-card"><h4>策略 B：仅保存大矩阵乘法输出（Big Matmuls Only）</h4>
+<ul>
+<li><strong>保存内容</strong>：仅保留每层 7 个主矩阵乘法（Q、K、V、O 与 3 个 MLP）的输出激活。</li>
+<li><strong>显存开销</strong>：将每层约 <strong>20 份</strong>激活缩减至接近 <strong>7 份</strong>（压缩近 $3\times$）。</li>
+<li><strong>算力开销</strong>：反向传播中完全避免重算任何大矩阵乘法，仅重算激活函数、LayerNorm 及注意力内部运算。</li>
+</ul>
+</div>
+</div>
+<hr>
+<h2 id="appendix-a-how-does-flash-attention-work"><span class="step-badge">06</span> 附录 A：FlashAttention 是如何工作的？</h2>
+<p>传统观点认为，点积注意力的 $QK^T$ 矩阵形状为 $[B, T, S, N]$，导致 FLOPs 与显存均随序列长度呈 $O(S^2)$ 增长，从而阻碍长上下文扩展。这一判断存在两项关键修正：</p>
+<ol>
+<li><strong>计算量修正</strong>：前文已证明，仅当 $T > 8D$ 时注意力 FLOPs 才占据主导；在训练中，分片后的单层注意力矩阵容量相比 HBM 中的模型权重与激活检查点往往并不算大。</li>
+<li><strong>访存与显存修正</strong>：计算精确注意力输出<strong>根本不需要在 HBM 中物化（Materialize）完整的 $T \times S$ 注意力矩阵</strong>。通过分块维护局部统计量，任意时刻仅需常量级片上内存，即可大幅削减 HBM 容量与带宽开销。</li>
+</ol>
+<p>在进入公式推导前，可以通过下方交互实验对比 MHA / GQA / MQA 的 KV Cache 显存，以及朴素 $O(S^2)$ 注意力与 FlashAttention 的单层 HBM 访存量差异：</p>
+<div class="interactive-widget" data-widget="gqa-flash-lab"></div>
+<h3 id="逐步推导在线-softmax-分块递推与精确重缩放">逐步推导：在线 Softmax 分块递推与精确重缩放</h3>
+<p>这一思想最早由 <a href="https://arxiv.org/abs/2112.05682">Rabe 等人（2021）</a>提出，随后在 <a href="https://arxiv.org/abs/2205.14135">FlashAttention</a>（Dao 等人，2022）中被转化为面向 SRAM/VMEM 的高效硬件算法。其核心是<strong>沿 K/V 序列维度分块（Chunk / Tile）</strong>，在片上内存中仅维护三个滑动统计量：</p>
+<ol>
+<li><strong>$M$</strong>：沿序列持续更新的 $q \cdot k$ <strong>滑动最大值（Running Max）</strong></li>
+<li><strong>$O$</strong>：沿序列持续更新的<strong>注意力 Softmax 输出</strong></li>
+<li><strong>$L$</strong>：<strong>滑动归一化分母</strong> $\sum_i \exp(q \cdot k_i - M)$</li>
+</ol>
+<p>回顾带最大值平移项（用于数值稳定）的标准注意力表达式：</p>
+<p>\[\text{Attn}(Q, K, V) = \sum_i \frac{\exp(Q \cdot K_i - \max_j Q \cdot K_j)\, V_i}{\sum_l \exp(Q \cdot K_l - \max_j Q \cdot K_j)}\]</p>
+<p>由于 $\exp(a_i + b) = \exp(b)\exp(a_i)$，分子分母同乘或同除 $\exp(-M)$ 不改变最终结果。下面给出两段连续分块精确合并的完整代数推导：</p>
+<div class="formula-card"><header class="box-label">逐步推导 · 两块在线 Softmax 分母 $L$ 与输出 $O$ 的精确合并</header>
+<p>设 Key/Value 序列被划分为两段连续分块 $(K^1, V^1)$ 与 $(K^2, V^2)$，记打分 $x_i = Q \cdot K_i$。两块各自的局部最大值、局部分母和与局部输出定义为：</p>
+<p>\[M^1 = \max_{j \in \mathcal{B}_1} x_j, \qquad L^1 = \sum_{i \in \mathcal{B}_1} \exp(x_i - M^1), \qquad O^1 = \frac{1}{L^1} \sum_{i \in \mathcal{B}_1} \exp(x_i - M^1) V_i\]</p>
+<p>\[M^2 = \max_{j \in \mathcal{B}_2} x_j, \qquad L^2 = \sum_{i \in \mathcal{B}_2} \exp(x_i - M^2), \qquad O^2 = \frac{1}{L^2} \sum_{i \in \mathcal{B}_2} \exp(x_i - M^2) V_i\]</p>
+<p><strong>步骤 1 — 更新全局最大值</strong></p>
+<p>\[M^{\text{new}} = \max(M^1, M^2)\]</p>
+<p><strong>步骤 2 — 推导全局归一化分母 $L^{\text{combined}}$</strong></p>
+<p>利用恒等式 $\exp(x_i - M^{\text{new}}) = \exp(M^1 - M^{\text{new}}) \exp(x_i - M^1)$（对分块 2 同理）：</p>
+<p>\[\begin{align*}
+L^{\text{combined}} &= \sum_{i \in \mathcal{B}_1} \exp(x_i - M^{\text{new}}) + \sum_{i \in \mathcal{B}_2} \exp(x_i - M^{\text{new}}) \\
+&= \exp(M^1 - M^{\text{new}}) \sum_{i \in \mathcal{B}_1} \exp(x_i - M^1) + \exp(M^2 - M^{\text{new}}) \sum_{i \in \mathcal{B}_2} \exp(x_i - M^2) \\
+&= \exp\bigl(M^1 - \max(M^1, M^2)\bigr) \cdot L^1 + \exp\bigl(M^2 - \max(M^1, M^2)\bigr) \cdot L^2
+\end{align*}\]</p>
+<p><strong>步骤 3 — 推导全局注意力输出 $O^{\text{combined}}$</strong></p>
+<p>将相同的指数重缩放因子应用于分子，并代入 $\sum_{i \in \mathcal{B}_m} \exp(x_i - M^m) V_i = L^m O^m$：</p>
+<p>\[\begin{align*}
+O^{\text{combined}} &= \frac{\sum_{i \in \mathcal{B}_1} \exp(x_i - M^{\text{new}}) V_i + \sum_{i \in \mathcal{B}_2} \exp(x_i - M^{\text{new}}) V_i}{L^{\text{combined}}} \\
+&= \frac{\exp(M^1 - M^{\text{new}}) \cdot L^1 O^1 + \exp(M^2 - M^{\text{new}}) \cdot L^2 O^2}{L^{\text{combined}}}
+\end{align*}\]</p>
+<p>由此可见，合并任意长度分块只需常量级状态 $(M, L, O)$，且结果在数学上与全序列 Softmax <strong>严格等价</strong>。</p>
+</div>
+<figure class="book-figure"><img src="../../assets/img/flash-algo.png" alt="图：FlashAttention 原论文中的完整分块前向算法——将 Q 分块常驻片上 SRAM（TPU 中对应 VMEM），外层循环流式加载 K/V 分块，在线更新统计量与输出，避免将 $T \times S$ 注意力矩阵写回 HBM。" loading="lazy" /><figcaption><b>图：</b>FlashAttention 原论文中的完整分块前向算法——将 Q 分块常驻片上 SRAM（TPU 中对应 VMEM），外层循环流式加载 K/V 分块，在线更新统计量与输出，避免将 $T \times S$ 注意力矩阵写回 HBM。</figcaption></figure>
+<p>从硬件视角来看，该算法允许将一小块 $Q$ 与滑动统计量 $(M, L, O)$ 全程保留在片上 <strong>VMEM / SRAM</strong> 中，每次迭代仅从 HBM 流式读入对应 K/V 分块，从而显著提高算术强度并彻底消除中间 $T \times S$ 矩阵的 HBM 读写。</p>
+<h3 id="反向传播vjp的纯局部化恒等式">反向传播（VJP）的纯局部化恒等式</h3>
+<p>在训练阶段，FlashAttention 的反向传播（向量-雅可比积 VJP）同样必须避免沿完整序列长度做全局归约。定义 Softmax 概率矩阵：</p>
+<p>\[S_{ij} = \frac{e^{\tau q_i \cdot k_j}}{\sum_l e^{\tau q_i \cdot k_l}}\]</p>
+<p>已知上游传入梯度 $dO$ 与前向值矩阵 $V$，先求概率矩阵的梯度 $dS$：</p>
+<p>\[dS_{ij} = dO_{id} \cdot_d V_{jd} = \sum_d dO_{id} V_{jd}\]</p>
+<p>根据 Softmax 的雅可比矩阵求导法则，传回打分矩阵 $q_i \cdot k_j$ 的梯度为：</p>
+<p>\[d(q_i \cdot k_j) = \bigl(dS_{ij} - S_{ij} \cdot_j dS_{ij}\bigr) S_{ij}\]</p>
+<p>表面上看，标量项 $D_i \equiv S_{ij} \cdot_j dS_{ij}$ 需要沿庞大的 Key <strong>序列长度</strong>维度 $j$ 求和，似乎破坏了分块局部性。通过交换求和次序，我们可以将其精确改写为沿特征<strong>深度</strong>维度 $d$ 的纯局部点积：</p>
+<div class="formula-card"><header class="box-label">逐步推导 · 消除序列维度全局依赖的反向传播恒等式</header>
+<p>\[\begin{align*}
+S_{ij} \cdot_j dS_{ij} &= \sum_j S_{ij} \, dS_{ij} \\
+&= \sum_j \frac{e^{\tau q_i \cdot k_j}}{\sum_k e^{\tau q_i \cdot k_k}} \sum_d dO_{id} V_{jd} \\
+&= \sum_d dO_{id} \underbrace{\left(\sum_j \frac{e^{\tau q_i \cdot k_j}}{\sum_k e^{\tau q_i \cdot k_k}} V_{jd}\right)}_{=\, O_{id}\text{（即前向输出）}} \\
+&= \sum_d dO_{id} O_{id} = dO_{id} \cdot_d O_{id}
+\end{align*}\]</p>
+</div>
+<p>由于 $O_{id}$ 与 $dO_{id}$ 均已就绪，项 $D_i = dO_{id} \cdot_d O_{id}$ 可在分块循环之前仅沿特征维 $d$ 一次性预计算完成。这使得反向传播（VJP）完全以序列分块<strong>局部化</strong>的方式执行，也为<strong>环形注意力（Ring Attention）</strong>等超长上下文分布式序列并行方案奠定了数学基础。</p>
+<hr>
+<h2 id="07-本节核心要点"><span class="step-badge">07</span> 本节核心要点</h2>
+<p class="takeaway"><strong>要点 1（参数与算力主导）：</strong>在标准架构中，MLP 块（$3DF$ 参数、$18BTDF$ 训练 FLOPs）主导模型参数量；只要满足 $T < 8D$，MLP 与线性投影也主导总计算量，且训练总 FLOPs 可准确近似为 $6 \cdot \text{num\_params} \cdot \text{num\_tokens}$。</p>
+<p class="takeaway"><strong>要点 2（KV Cache 与 GQA）：</strong>推理阶段单条序列的 KV Cache 元素量为 $2SLKH$（$K$ 为 KV 头数）。通过 GQA/MQA 降低 $K$ 或引入低秩压缩（如 MLA），是长上下文与高并发部署的核心显存优化手段。</p>
+<p class="takeaway"><strong>要点 3（扩展性三项关键机制）：</strong>MoE 通过稀疏路由将容量放大 $O(E)$ 倍同时保持单 token 算力与 $k$ 成正比；梯度检查点将激活显存压缩 $3\times \sim 20\times$；FlashAttention 借由在线 Softmax 重缩放与 VJP 局部化恒等式，消除前反向的 $O(S^2)$ HBM 访存。</p>
+<hr>
+<h2 id="08-课后练习题q1q8"><span class="step-badge">08</span> 课后练习题（Q1–Q8）</h2>
+<p><strong>问题 1</strong>：一个配置为 $D=4096$、$F=4 \cdot D$、$V=32{,}000$、$L=64$ 的模型共有多少参数？其中注意力参数占比多少？每个 token 的 KV Cache 占用多大空间？<em>假设满足 $N \cdot H = D$，采用标准多头注意力（MHA）且 KV 以 int8 存储。</em></p>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><ol>
+<li><strong>总参数量</strong>：计入每层的 MLP（$3DF$）、MHA（$4DNH$）、两个 LayerNorm（$2D$），以及全模型的输入 Embedding 与输出 Unembedding 两个词表矩阵（$2DV$）：</li>
+</ol>
+<p>\[\begin{align*}
+N_{\text{param}} &\approx L \cdot (3DF + 4DNH + 2D) + 2DV \\
+&= 64 \cdot \bigl(3 \cdot 4096 \cdot 16384 + 4 \cdot 4096^2 + 2 \cdot 4096\bigr) + 2 \cdot 4096 \cdot 32000 \\
+&\approx 16 \times 10^9 \text{（约 16B 参数）}
+\end{align*}\]</p>
+<ol start="2">
+<li><strong>注意力参数占比</strong>（以单层主要权重计，$NH = D$、$F = 4D$）：</li>
+</ol>
+<p>\[\frac{4DNH}{4DNH + 3DF} = \frac{4D^2}{4D^2 + 12D^2} = \frac{1}{4} = 25\%\]</p>
+<ol start="3">
+<li><strong>单 token 的 int8 KV Cache 体积</strong>（$b_{\text{kv}} = 1$、$K = N$）：</li>
+</ol>
+<p>\[2 \cdot L \cdot N \cdot H \cdot 1 = 2 \times 64 \times 4096 = 524{,}288\text{ Bytes} = \mathbf{512\text{ KiB / token}}\]</p>
+</div></details>
+<p><strong>问题 2</strong>：在网格 <code>{'X': 4, 'Y': 8, 'Z': 4}</code> 上执行分片矩阵乘法 $A[B_X, D_Y] *_D W[D_Y, F]$，全集群总共需要执行多少 FLOPs？每颗 TPU 芯片上执行了多少 FLOPs？</p>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><ul>
+<li>该矩阵乘法的“理论”单份总 FLOPs 为 $2BDF$。</li>
+<li>由于输入与权重均未沿 <code>Z</code> 轴分片（而是在 <code>Z</code> 轴上完整复制了 $Z$ 份），集群在 <code>Z</code> 轴上执行了 $Z$ 倍重复计算，因此<strong>全集群总 FLOPs</strong> 为：</li>
+</ul>
+<p>\[2 \cdot B \cdot D \cdot F \cdot Z\]</p>
+<ul>
+<li>计算沿 <code>X</code> 与 <code>Y</code> 轴均匀切分，因此<strong>每颗芯片执行</strong>的 FLOPs 为：</li>
+</ul>
+<p>\[\frac{2 \cdot B \cdot D \cdot F}{X \cdot Y}\]</p>
+</div></details>
+<p><strong>问题 3</strong>：执行张量缩并 $A[I,J,K,L] * B[I,J,M,N,O] \rightarrow C[K,L,M,N,O]$ 需要多少 FLOPs？</p>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><p>识别各维度角色：$I, J$ 同时出现在两个输入中且未出现在输出中，为<strong>缩并维度</strong>；$K, L, M, N, O$ 为非缩并自由维度；不存在同时出现在两输入与输出中的批处理维度。根据张量缩并规则，总 FLOPs 为所有出现过的维度长度乘积的 2 倍：</p>
+<p>\[2 \cdot I \cdot J \cdot K \cdot L \cdot M \cdot N \cdot O\]</p>
+<p>（若存在共享的批处理轴，该轴在乘积中只需计一次。）</p>
+</div></details>
+<p><strong>问题 4</strong>：分组多查询注意力（GMQA，忽略 Q/K/V/O 投影层）的算术强度（Arithmetic Intensity）是多少？<em>请给出关于 Q 序列长度 $T$、KV 序列长度 $S$ 以及分组因子 $G$ 的函数表达式。</em> 在什么上下文长度下注意力会进入算力受限（FLOPs-bound）区？给定 TPU 的 HBM 带宽，分析随着上下文长度增长，注意力相对 FFW（MLP）块的有效相对开销如何变化。<em>提示：假设使用高效的注意力实现，不产生多余的 HBM 读写；分别考虑 $T = S$ 和 $T \ll S$ 两种极限情形。</em></p>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><p>在 bf16（2 Bytes/elem）精度与高效实现（如 FlashAttention，不把 $T \times S$ 矩阵写回 HBM）下，GMQA 的运算序列为：</p>
+<p>\[Q[B,T,N,H] \xrightarrow{\text{reshape}} Q[B, T, K, G, H] \cdot K[B, S, K, H] \to O[B, T, S, K, G]\]</p>
+<p>\[U = \operatorname{softmax}_S\bigl(O[B, T, S, K, G]\bigr)\]</p>
+<p>\[U[B, T, S, K, G] \cdot V[B, S, K, H] \to X[B, T, K, G, H]\]</p>
+<ol>
+<li><strong>HBM 总访存字节数</strong>（读 $Q$、写 $X$、读 $K$、读 $V$，利用 $N = KG$）：</li>
+</ol>
+<p>\[\text{Bytes} = 2 \cdot (2BTNH) + 2 \cdot (2BSKH) = 4BTKGH + 4BSKH = 4BHK(TG + S)\]</p>
+<ol start="2">
+<li><strong>总计算量（两次矩阵乘法）</strong>：</li>
+</ol>
+<p>\[\text{FLOPs} = 2BTSKGH + 2BTSKGH + O(BTSN) \approx 4BTSKGH\]</p>
+<ol start="3">
+<li><strong>算术强度表达式</strong>：</li>
+</ol>
+<p>\[\text{AI}(T, S, G) = \frac{4BTSKGH}{4BHK(TG + S)} = \frac{TSG}{TG + S}\]</p>
+<ol start="4">
+<li><strong>两种极限情形分析</strong>：
+<ul>
+<li><strong>预填充 / 训练（$S = T$）</strong>：$\text{AI} = \frac{T^2 G}{T(G+1)} = \frac{TG}{G+1} = O(T)$。在无序列分片时，对照 TPU 约 $240\text{ FLOPs/byte}$ 的算力-带宽拐点，大约在 $S \approx 240$（具体随 $G$ 略变）即可进入算力受限区；进入算力受限区后，注意力相对 FFW 的耗时比与前文 FLOPs 比值 $\frac{T}{8D}$ 一致，随序列长度线性增长。</li>
+<li><strong>生成 / 解码（$T = 1 \ll S$）</strong>：$\text{AI} = \frac{SG}{G + S} \xrightarrow{S \to \infty} G$。由于常见模型的分组因子 $G$ 远小于硬件拐点（如 $G = 8 \ll 240$），生成阶段的自注意力<strong>永远处于访存带宽受限区</strong>；不过增大 $G$ 会成比例提高算术强度，使解码注意力更接近算力受限。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<p><strong>问题 5</strong>：在什么序列长度下，点积自注意力的 FLOPs 恰好等于 QKVO 四个投影矩阵的 FLOPs？</p>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><p>以标准 MHA（$K = N$）为例，令单层 QKVO 投影训练 FLOPs 与点积注意力训练 FLOPs 相等：</p>
+<p>\[24BTDNH = 12BT^2NH\]</p>
+<p>两边消去 $12BTNH$，直接解得：</p>
+<p>\[T = 2D\]</p>
+<p>例如当 $D = 4096$ 时，临界序列长度为 <strong>$T = 8192$</strong>。这表明在常规上下文长度下，QKVO 四个线性投影矩阵的 FLOPs 依然高于点积注意力本身。</p>
+</div></details>
+<p><strong>问题 6</strong>：假设我们在前向传播中仅保存 Transformer 单层中 7 个主矩阵乘法（Q、K、V、O 以及 3 个 FFW/MLP 矩阵）的输出。那么在反向传播时，需要“重物化（Rematerialize）”多少额外的 FLOPs？</p>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><p>保存上述 7 个主矩阵乘法的输出后，所有大权重矩阵乘法在反向传播中都无需重算；为了求得 $\frac{\partial L}{\partial W_O}$，唯一必须重物化的较大矩阵计算是注意力内部的前向两次乘积：</p>
+<p>\[QK^{\top} \quad \text{与} \quad \operatorname{softmax}(QK^{\top})V\]</p>
+<p>二者均为沿 $B$ 与 $N$ 批处理的矩阵乘法，单次前向计算量各为 $2BT^2NH$，因此总计增加的额外重算 FLOPs 为：</p>
+<p>\[4 \, B \, T^2 \, N \, H\]</p>
+<p>其余需重算的逐元素/归一化小算子开销为：</p>
+<ol>
+<li>计算 $\frac{\partial L}{\partial W_{\text{In1}}}$ 与 $\frac{\partial L}{\partial W_{\text{In2}}}$ 所需的 $O(BTD)$（LayerNorm）。</li>
+<li>计算 $\frac{\partial L}{\partial W_{\text{Out}}}$ 所需的 $O(BTF)$（门控激活函数）。</li>
+</ol>
+</div></details>
+<p><strong>问题 7</strong>：DeepSeek-V3 报告称其在 14.8T tokens 上消耗了 279 万（2.79M）H800 GPU 小时进行训练（<a href="https://arxiv.org/pdf/2412.19437v1">论文来源</a>）。已知其每 token 激活参数量为 37B，请大致估算他们实现了多高的硬件算力利用率（MFU）？<em>提示：注意他们使用的是不含结构化稀疏的 FP8 算力。</em></p>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><ol>
+<li><strong>单卡稠密 FP8 峰值算力</strong>：查阅 <a href="https://lenovopress.lenovo.com/lp1814.pdf">H800 规格表</a>，启用结构化稀疏时 FP8 峰值为 <code>3,026 TFLOPs/s</code>，不含稀疏的稠密 FP8 峰值取其一半，即 <code>1.513e15 FLOPs/s</code>。</li>
+<li><strong>总硬件算力供给</strong>：</li>
+</ol>
+<p>\[\text{Hardware FLOPs} = 2.79 \times 10^6 \times 1.513 \times 10^{15} \times 3600 \approx 1.52 \times 10^{25}\text{ FLOPs}\]</p>
+<ol start="3">
+<li><strong>有效模型计算量</strong>（套用 $6ND$ 法则，代入激活参数量 $37\text{B}$）：</li>
+</ol>
+<p>\[\text{Model FLOPs} = 6 \times 37 \times 10^9 \times 14.8 \times 10^{12} \approx 3.3 \times 10^{24}\text{ FLOPs}\]</p>
+<ol start="4">
+<li><strong>MFU 计算</strong>：</li>
+</ol>
+<p>\[\text{MFU} = \frac{3.3 \times 10^{24}}{1.52 \times 10^{25}} \approx \mathbf{21.7}\%\]</p>
+</div></details>
+<p><strong>问题 8</strong>：混合专家（MoE）模型包含 $E$ 份标准稠密 MLP 块的副本，每个 token 会激活其中的 $k$ 个专家。在 TPU v5e 上，如果权重以 int8 存储（配合 bfloat16 算力），需要多大的 token 批次大小（Batch Size）才能让 MoE 层进入算力受限（Compute-Bound）区？对于拥有 $E=256$ 个路由专家且 $k=8$ 的 DeepSeek-V3，这个数字是多少？</p>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><ol>
+<li><strong>权重读取量</strong>：$E$ 份专家的单个权重矩阵均以 int8（1 Byte/elem）存储，从 HBM 加载全部 $E$ 份权重需读取 $E \cdot D \cdot F$ 字节。</li>
+<li><strong>有效计算量</strong>：批次中 $B$ 个 token 各激活 $k$ 个专家，单个权重矩阵执行的前向总计算量为 $2 \cdot k \cdot B \cdot D \cdot F$ FLOPs。</li>
+<li><strong>算力受限阈值</strong>：令算术强度大于 TPU v5e 约 $240\text{ FLOPs/byte}$ 的硬件拐点：</li>
+</ol>
+<p>\[\frac{2 \cdot k \cdot BDF}{EDF} > 240 \implies \frac{2kB}{E} > 240 \implies \mathbf{B > 120 \cdot \frac{E}{k}}\]</p>
+<p>代入 DeepSeek-V3 的路由参数（$E = 256,\; k = 8$）：</p>
+<p>\[B > 120 \times \frac{256}{8} = \mathbf{3840}\]</p>
+<p>在推理生成阶段，要达到 3840 的单步并发 token 批次相当困难，因此稀疏 MoE 层在低并发解码时极易处于 HBM 带宽受限状态。</p>
+</div></details>
+<h3 class="next-section">Part 4 到此结束！接下来进入 Part 5，学习如何并行化训练 Transformer：<a href="../training">点击这里 →</a></h3>
+
+      </article>
+
+      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1"><b>缩并维度（Contracting dimensions）</b>是指运算过程中会被求和消去的轴（同时出现在两个输入中，但不会出现在输出中），例如矩阵乘法中的内维。<b>批处理维度（Batching dimensions）</b>是指同时出现在两个输入中并原样保留到输出的共享轴；它们用于索引彼此独立的子问题，因此在统计 FLOPs 时不会重复相乘。用 einsum 的语言来说：同时出现在两个输入和输出中的标签是批处理维度；同时出现在两个输入但未出现在输出中的标签是缩并维度。</li><li id="fn-2">请注意，一些现代开源模型引入了局部注意力（Local Attention）或其他优化手段，降低了注意力开销，从而改变了这一屋顶线比例。</li><li id="fn-3">严格来说，只有当我们沿着与专家并行相同的网格轴进行数据分片或序列分片时，才会触发这种通信。</li></ol></section>
+      <section class="endnotes-section" id="references"><h2>参考文献（References）</h2><ol><li id="ref-glu">Shazeer, Noam. (2020). <strong>GLU Variants Improve Transformer</strong>. arXiv [cs.LG]</li><li id="ref-mqa">Shazeer, Noam. (2019). <strong>Fast Transformer decoding: One write-head is all you need</strong>. arXiv [cs.NE]</li><li id="ref-gmqa">Ainslie, Joshua and Lee-Thorp, James and de Jong, Michiel and Zemlyanskiy, Yury and Lebrón, Federico and Sanghai, Sumit. (2023). <strong>GQA: Training generalized multi-query transformer models from multi-head checkpoints</strong>. arXiv [cs.CL]</li><li id="ref-moe">Shazeer, Noam and Mirhoseini, Azalia and Maziarz, Krzysztof and Davis, Andy and Le, Quoc and Hinton, Geoffrey and Dean, Jeff. (2017). <strong>Outrageously large neural networks: The Sparsely-Gated Mixture-of-experts layer</strong>. arXiv [cs.LG]</li></ol></section>
+      
+    <nav class="chapter-pager" aria-label="章节导航">
+      <a class="pager-card prev" href="../sharding/"><span class="pager-dir">← 上一章 (Part 3)</span><span class="pager-title">分片矩阵乘法</span></a>
+      <a class="pager-card next" href="../training/"><span class="pager-dir">下一章 (Part 5) →</span><span class="pager-title">训练并行化策略</span></a>
+    </nav>
+  
+    </main>
+
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#01-点积张量缩并与-6nd-推导">01 点积、张量缩并与 6ND 推导</a></li><li class="toc-h3"><a href="#逐步推导为什么训练算力是前向的-3-倍2p-4p-6p">逐步推导：为什么训练算力是前向的 3 倍（$2P + 4P = 6P$）？</a></li><li class="toc-h2"><a href="#02-transformer-架构与单字母维度约定">02 Transformer 架构与单字母维度约定</a></li><li class="toc-h2"><a href="#03-逐层参数量flops-与-t-8d-拐点推导">03 逐层参数量、FLOPs 与 $T &gt; 8D$ 拐点推导</a></li><li class="toc-h3"><a href="#1-mlp-块">1. MLP 块</a></li><li class="toc-h3"><a href="#2-注意力层qkvo-投影-点积注意力">2. 注意力层（QKVO 投影 + 点积注意力）</a></li><li class="toc-h3"><a href="#3-其他运算layernorm-与反嵌入">3. 其他运算（LayerNorm 与反嵌入）</a></li><li class="toc-h3"><a href="#4-汇总全模型-6nd-法则与-t-8d-拐点逐步推导">4. 汇总：全模型 6ND 法则与 $T &gt; 8D$ 拐点逐步推导</a></li><li class="toc-h3"><a href="#标准-mha-transformer-单层账本汇总表">标准 MHA Transformer 单层账本汇总表</a></li><li class="toc-h2"><a href="#04-推理阶段的-kv-cache-核算与交互计算器">04 推理阶段的 KV Cache 核算与交互计算器</a></li><li class="toc-h3"><a href="#逐步推导kv-cache-显存占用公式">逐步推导：KV Cache 显存占用公式</a></li><li class="toc-h2"><a href="#05-进阶架构数学混合专家moe与梯度检查点">05 进阶架构数学：混合专家（MoE）与梯度检查点</a></li><li class="toc-h3"><a href="#1-稀疏性与混合专家模型moeshazeer-et-al-2017">1. 稀疏性与混合专家模型（MoE）[Shazeer et al., 2017]</a></li><li class="toc-h3"><a href="#2-梯度检查点gradient-checkpointing-rematerialization">2. 梯度检查点（Gradient Checkpointing / Rematerialization）</a></li><li class="toc-h2"><a href="#appendix-a-how-does-flash-attention-work">06 附录 A：FlashAttention 是如何工作的？</a></li><li class="toc-h3"><a href="#逐步推导在线-softmax-分块递推与精确重缩放">逐步推导：在线 Softmax 分块递推与精确重缩放</a></li><li class="toc-h3"><a href="#反向传播vjp的纯局部化恒等式">反向传播（VJP）的纯局部化恒等式</a></li><li class="toc-h2"><a href="#07-本节核心要点">07 本节核心要点</a></li><li class="toc-h2"><a href="#08-课后练习题q1q8">08 课后练习题（Q1–Q8）</a></li></ul></aside>
+  </div>
+
+  <div class="lightbox" id="imgLightbox" hidden>
+    <img id="lightboxImg" src="" alt="" />
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+  <script src="../../assets/guide-widgets.js"></script>
+</body>
+</html>

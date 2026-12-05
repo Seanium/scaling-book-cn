@@ -415,6 +415,150 @@ body {
   font-weight: 600;
 }
 
+/* Version Switcher Pill in Header */
+.version-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  font-size: 0.78rem;
+  gap: 2px;
+}
+
+.version-switch a {
+  padding: 0.24rem 0.62rem;
+  border-radius: 7px;
+  text-decoration: none;
+  color: var(--text-muted);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+
+.version-switch a:hover { color: var(--text); }
+
+.version-switch a.active {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+/* Interactive Guide Edition Visual Components */
+.guide-hero-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.75rem;
+  margin: 1.25rem 0 1.75rem;
+}
+
+.guide-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.9rem 1rem;
+  box-shadow: var(--shadow);
+}
+
+.guide-card.accent-blue   { border-top: 3px solid var(--primary); }
+.guide-card.accent-green  { border-top: 3px solid var(--success); }
+.guide-card.accent-amber  { border-top: 3px solid var(--warning); }
+.guide-card.accent-red    { border-top: 3px solid var(--danger); }
+
+.guide-card-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 0.35rem;
+}
+
+.guide-card p {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  margin: 0;
+  line-height: 1.55;
+}
+
+.intuition-box {
+  margin: 1.3rem 0;
+  padding: 1rem 1.2rem;
+  border-radius: var(--radius);
+  background: var(--primary-soft);
+  border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--border));
+  border-left: 4px solid var(--primary);
+}
+
+.intuition-box .box-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--primary);
+  margin-bottom: 0.35rem;
+}
+
+.intuition-box > :last-child { margin-bottom: 0; }
+
+.formula-card {
+  margin: 1.3rem 0;
+  padding: 1rem 1.2rem;
+  border-radius: var(--radius);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+
+.formula-card .box-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--warning);
+  margin-bottom: 0.35rem;
+}
+
+.formula-card > :last-child { margin-bottom: 0; }
+
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.85rem;
+  margin: 1.25rem 0;
+}
+
+.compare-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.95rem 1.05rem;
+}
+
+.compare-card h4 {
+  margin: 0 0 0.45rem !important;
+  font-size: 0.94rem;
+  color: var(--primary);
+}
+
+.compare-card > :last-child { margin-bottom: 0; }
+
+.step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-radius: 6px;
+  padding: 0.1rem 0.45rem;
+  margin-right: 0.45rem;
+  vertical-align: middle;
+}
+
+@media (max-width: 640px) {
+  .version-switch a { padding: 0.22rem 0.45rem; font-size: 0.72rem; }
+  .brand span { display: none; }
+}
+
 /* Inline & block code */
 .prose :not(pre) > code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;

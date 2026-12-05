@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>如何并行化训练 Transformer · 交互精学版 · 如何扩展你的模型</title>
+  <meta name="description" content="纯数据并行、FSDP (ZeRO)、张量并行与流水线并行" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['$', '$'], ['\\(', '\\)']],
+        displayMath: [['$$', '$$'], ['\\[', '\\]']],
+        processEscapes: true,
+        tags: 'ams'
+      },
+      options: {
+        skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+      }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">如何扩展你的模型<span>✨ 交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">✨ 交互精学版</a>
+        <a href="../../training/" class="">📖 完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://jax-ml.github.io/scaling-book/training/" target="_blank" rel="noopener">原文 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/scaling-book-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看本项目 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航">
+      <div class="sidebar-group-title">概览与基础</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link" href="../roofline/"><span class="nav-part">P1</span><span>屋顶线 Roofline</span></a>
+<a class="nav-link" href="../tpus/"><span class="nav-part">P2</span><span>理解 TPU 架构</span></a>
+<a class="nav-link" href="../sharding/"><span class="nav-part">P3</span><span>分片矩阵乘法</span></a>
+<div class="sidebar-group-title">训练与扩展</div>
+<a class="nav-link" href="../transformers/"><span class="nav-part">P4</span><span>Transformer 数学</span></a>
+<a class="nav-link active" href="../training/"><span class="nav-part">P5</span><span>训练并行化策略</span></a>
+<a class="nav-link" href="../applied-training/"><span class="nav-part">P6</span><span>实战：训练 LLaMA 3</span></a>
+<div class="sidebar-group-title">推理与实战</div>
+<a class="nav-link" href="../inference/"><span class="nav-part">P7</span><span>Transformer 推理</span></a>
+<a class="nav-link" href="../applied-inference/"><span class="nav-part">P8</span><span>实战：部署 LLaMA 3</span></a>
+<div class="sidebar-group-title">工程与延伸</div>
+<a class="nav-link" href="../profiling/"><span class="nav-part">P9</span><span>性能剖析 Profiling</span></a>
+<a class="nav-link" href="../jax-stuff/"><span class="nav-part">P10</span><span>用 JAX 编程 TPU</span></a>
+<a class="nav-link" href="../conclusion/"><span class="nav-part">P11</span><span>总结与延伸阅读</span></a>
+<a class="nav-link" href="../gpus/"><span class="nav-part">P12</span><span>理解 GPU 架构</span></a>
+    </aside>
+
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 5 · 交互精学版 · Visual Guide</div>
+        <h1 class="chapter-title">如何并行化训练 Transformer</h1>
+        <p class="chapter-subtitle">纯数据并行、FSDP (ZeRO)、张量并行与流水线并行</p>
+        <div class="chapter-meta">
+          <span>原著：Google DeepMind（Austin et al., 2025）</span>
+          <span>·</span>
+          <a href="../../training/">切换至本章完整逐字译文版 →</a>
+          <span>·</span>
+          <a href="https://jax-ml.github.io/scaling-book/training/" target="_blank" rel="noopener">英文原版 ↗</a>
+        </div>
+      </header>
+
+      <article class="prose">
+        <div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">① 强扩展与通信屋顶线</div>
+    <p>集群扩展的本质是用单卡矩阵算力 $T_{\text{math}}$ 掩盖片间集合通信 $T_{\text{comms}}$，并结合激活重计算管理 AdamW 显存压力。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">② DP 与 FSDP（ZeRO-3）</div>
+    <p>FSDP 将 AllReduce 拆为 AllGather + ReduceScatter，彻底消除参数与优化器冗余，且计算受限阈值仍为 $B/X > C/W_{\text{ici}}$（TPU v5p 为 2550）。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">③ TP 与混合 FSDP + TP</div>
+    <p>张量并行上限 $Y < M_Y F / 2550$ 与批次无关；与 FSDP 联用并取最优配比 $X_{\text{opt}}$，可将单卡批次下限压低 8 倍至约 100 tokens。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">④ 流水线并行与跨 Pod 扩展</div>
+    <p>流水线按层切分并借助 1F1B / DualPipe 压制气泡；跨 Pod 走数据中心网络（DCN）时，单 Pod 批次需超过 73k tokens。</p>
+  </div>
+</div>
+<h2 id="01-强扩展的本质与-transformer-简化建模"><span class="step-badge">01</span> 强扩展的本质与 Transformer 简化建模</h2>
+<p>在分布式训练中，<strong>强扩展（strong scaling）</strong>意味着：当你把集群芯片数量扩大 $N$ 倍时，训练吞吐量也能线性扩大 $N$ 倍。</p>
+<p>如果把单颗加速器的性能看作 <strong>HBM 显存带宽与 MXU 算力（FLOPs）之间的屋顶线博弈</strong>，那么集群层面的强扩展就是将其抬升了一个存储层级——变成了<strong>片间互连带宽（ICI / NVLink / DCN）与单卡矩阵算力之间的重叠博弈</strong>。增加芯片数 $N$ 会同时带来两重压力：集合通信负载上升，而每颗芯片分摊到的本地 FLOPs 反而减少。正如<a href="../sharding/">第 3 节</a>所示，一旦 <code>AllGather</code> 或 <code>ReduceScatter</code> 无法被有效计算掩盖，系统就会从<strong>计算受限（compute-bound）</strong>跌入<strong>通信受限（communication-bound）</strong>。</p>
+<div class="intuition-box">
+<div class="box-label">显存边界：AdamW 显存核算与激活重计算（Rematerialization）</div>
+<p>在分析通信瓶颈之前，先明确训练显存的两大开销：</p>
+<ol>
+<li><strong>静态显存（参数 + AdamW 优化器状态）</strong>：以 bf16 存储参数（2 字节/参数），以 fp32 存储 Adam 的一阶矩 $m$ 和二阶矩 $v$（共 8 字节/参数）<button type="button" class="fn-ref" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> Adam 需要存储参数、一阶矩累加器和二阶矩累加器。由于参数采用 bfloat16，优化器状态采用 float32，每个参数需要占用 <code>2 + 8 = 10</code> 字节。（在部分需要独立保留 fp32 主权重的混合精度框架中，总开销会升至 12–16 字节/参数，但量级规律完全一致。）</span>，每个参数至少占用 <strong>10 字节</strong>。</li>
+<li><strong>动态显存（中间激活值）</strong>：反向传播需要前向激活值来计算权重梯度。在预训练阶段，通过<strong>激活检查点 / 重计算（activation checkpointing / rematerialization）</strong>——即只保留关键层边界的激活，反向时按需重算中间张量——配合足够规模的芯片集群，显存容量通常不再是第一瓶颈。</li>
+</ol>
+<p>因此，本章聚焦稠密（dense）Transformer 的<strong>片间通信屋顶线</strong><button type="button" class="fn-ref" data-fn="2" aria-label="注释 2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> 本章暂不展开面向 MoE 模型的专家并行（Expert Parallelism，它会大幅扩展设计空间），而是聚焦稠密 Transformer 这一核心基础情形。同时假设单卡批次足够大，使片内 HBM 到 MXU 的搬运能完全与计算重叠。</span>。</p>
+</div>
+<p>为了用最简洁的代数刻画所有并行策略，我们先统一符号体系：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">符号</th>
+<th style="text-align:left">模型参数含义</th>
+<th style="text-align:left">符号</th>
+<th style="text-align:left">硬件与拓扑参数含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">$D$</td>
+<td style="text-align:left">$d_{\text{model}}$（隐藏层 / 残差流维度）</td>
+<td style="text-align:left">$C$</td>
+<td style="text-align:left">单颗芯片算力（FLOPs/s）</td>
+</tr>
+<tr>
+<td style="text-align:left">$F$</td>
+<td style="text-align:left">$d_{\text{ff}}$（前馈网络隐藏维度）</td>
+<td style="text-align:left">$W$</td>
+<td style="text-align:left">双向网络带宽（如 $W_{\text{ici}}$ 或 $W_{\text{dcn}}$）</td>
+</tr>
+<tr>
+<td style="text-align:left">$B$</td>
+<td style="text-align:left"><strong>全局</strong>批次总 token 数（非单卡量）</td>
+<td style="text-align:left">$X$</td>
+<td style="text-align:left">网格轴 $X$ 上的芯片数（通常用于 DP / FSDP）</td>
+</tr>
+<tr>
+<td style="text-align:left">$T$</td>
+<td style="text-align:left">序列长度（Sequence length）</td>
+<td style="text-align:left">$Y$</td>
+<td style="text-align:left">网格轴 $Y$ 上的芯片数（通常用于 TP）</td>
+</tr>
+<tr>
+<td style="text-align:left">$L$</td>
+<td style="text-align:left">Transformer 总层数</td>
+<td style="text-align:left">$Z$</td>
+<td style="text-align:left">网格轴 $Z$ 上的芯片数（通常用于 PP）</td>
+</tr>
+</tbody>
+</table></div>
+<p>正如<a href="../transformers/">第 4 节</a>所推导，对于大模型而言，在常规上下文长度（约 32k 以内）下，MLP（FFW）占据了绝大部分 FLOPs 与参数。为了抓住通信瓶颈的本质，本章<strong>将每层 Transformer 近似为一个两矩阵堆叠的 MLP 模块</strong>（暂时省略门控矩阵与注意力机制）：</p>
+<figure class="book-figure"><img src="../../assets/img/transformer-layer.png" alt="图：简化的 Transformer 层结构。每个前馈网络（FFW）模块被抽象为两个连续矩阵乘法：升维投影 Win（bf16[D, F]）和降维投影 Wout（bf16[F, D]），输入激活为 In（bf16[B, D]）。" loading="lazy" /><figcaption><b>图：</b>简化的 Transformer 层结构。每个前馈网络（FFW）模块被抽象为两个连续矩阵乘法：升维投影 <b>W<sub>in</sub></b>（<code>bf16[D, F]</code>）和降维投影 <b>W<sub>out</sub></b>（<code>bf16[F, D]</code>），输入激活为 <b>In</b>（<code>bf16[B, D]</code>）。</figcaption></figure>
+<details class="problem-details"><summary>展开查看：未并行化的基准 Transformer 前向与反向算法</summary><div class="details-body"><div class="algorithm"><p><strong>前向传播（Forward pass）：</strong> 需要计算 Loss[B]</p>
+<ol>
+<li>Tmp[B, F] = In[B, D] *<sub>D</sub> W<sub>in</sub>[D, F]</li>
+<li>Out[B, D] = Tmp[B, F] *<sub>F</sub> W<sub>out</sub>[F, D]</li>
+<li>Loss[B] = ...</li>
+</ol>
+<p><strong>反向传播（Backward pass）：</strong> 需要计算 dW<sub>out</sub>[F, D], dW<sub>in</sub>[D, F]</p>
+<ol>
+<li>dOut[B, D] = ...</li>
+<li>dW<sub>out</sub>[F, D] = Tmp[B, F] *<sub>B</sub> dOut[B, D]</li>
+<li>dTmp[B, F] = dOut[B, D] *<sub>D</sub> W<sub>out</sub>[F, D]</li>
+<li>dW<sub>in</sub>[D, F] = In[B, D] *<sub>B</sub> dTmp[B, F]</li>
+<li>dIn[B, D] = dTmp[B, F] *<sub>F</sub> W<sub>in</sub>[D, F] (<em>传回前一层</em>)</li>
+</ol>
+</div>
+<p>记住这 2 次前向矩阵乘法 + 4 次反向矩阵乘法——后文所有并行策略的通信开销，都是把张量分片标注套入这 6 步算出来的。</p>
+</div></details>
+<p>全书讨论的 <strong>4 种核心训练并行策略</strong>，完全可以由 <code>In</code>、<code>W_in</code>、<code>W_out</code> 和 <code>Out</code> 四个张量的分片方式唯一定义：</p>
+<ol>
+<li><strong>纯数据并行（Pure DP）</strong>：激活按批次维 $B$ 分片，权重与优化器状态全量复制；仅反向传播通信。</li>
+</ol>
+<p>\[\text{In}[B_X, D] \cdot_D W_{\text{in}}[D, F] \cdot_F W_{\text{out}}[F, D] \rightarrow \text{Out}[B_X, D]\]</p>
+<ol start="2">
+<li><strong>全分片数据并行（FSDP / ZeRO-3）</strong>：激活、权重与优化器状态全部沿轴 $X$ 分片；前向即时 <code>AllGather</code> 权重，反向 <code>ReduceScatter</code> 梯度。</li>
+</ol>
+<p>\[\text{In}[B_X, D] \cdot_D W_{\text{in}}[D_X, F] \cdot_F W_{\text{out}}[F, D_X] \rightarrow \text{Out}[B_X, D]\]</p>
+<ol start="3">
+<li><strong>张量并行（TP / Megatron-LM）</strong>：激活沿 $D$ 分片，权重沿 $F$ 分片；每层 MLP 前后对激活执行 <code>AllGather</code> 与 <code>ReduceScatter</code>，可与 FSDP 正交组合。</li>
+</ol>
+<p>\[\text{In}[B, D_Y] \cdot_D W_{\text{in}}[D, F_Y] \cdot_F W_{\text{out}}[F_Y, D] \rightarrow \text{Out}[B, D_Y]\]</p>
+<ol start="4">
+<li><strong>流水线并行（PP）</strong>：权重沿层维 $L$ 分片到轴 $Z$，激活以微批次（microbatch）形式逐跳传递（略微滥用记号）：</li>
+</ol>
+<p>\[\text{In}[L_Z, B, D][i] \cdot_D W_{\text{in}}[L_Z, D, F][i] \cdot_F W_{\text{out}}[L_Z, F, D][i] \rightarrow \text{Out}[L_Z, B, D][i]\]</p>
+<hr>
+<h2 id="02-纯数据并行pure-dp与上下文并行"><span class="step-badge">02</span> 纯数据并行（Pure DP）与上下文并行</h2>
+<p><strong>分片定义：</strong> $\text{In}[B_X, D] \cdot_D W_{\text{in}}[D, F] \cdot_F W_{\text{out}}[F, D] \rightarrow \text{Out}[B_X, D]$</p>
+<p>当整个模型加上优化器状态能轻松装进单颗芯片的 HBM（且单卡批次 $>240$ tokens 以保持片内计算受限）时，纯数据并行是最简单高效的方案。前向传播完全零通信；反向传播在每步结束前，对各卡的本地权重梯度执行 <code>AllReduce</code> 求平均，然后各自同步更新权重。</p>
+<figure class="book-figure"><img src="../../assets/img/data-parallelism.png" alt="图：纯数据并行前向传播示意图。激活值（左侧）沿批次维度分片，而权重矩阵在每颗 TPU 上完整复制，因此总权重显存占用放大为 $N$ 倍，换来前向传播零通信。" loading="lazy" /><figcaption><b>图：</b>纯数据并行前向传播示意图。激活值（左侧）沿批次维度分片，而权重矩阵在每颗 TPU 上完整复制，因此总权重显存占用放大为 $N$ 倍，换来前向传播零通信。</figcaption></figure>
+<details class="problem-details"><summary>展开查看：纯数据并行完整前向与反向算法（简记 dL/dOut 为 dOut）</summary><div class="details-body"><div class="algorithm"><p><strong>纯数据并行算法：</strong></p>
+<p><strong>前向传播：</strong> 需要计算 Loss[B<sub>X</sub>]</p>
+<ol>
+<li>Tmp[B<sub>X</sub>, F] = In[B<sub>X</sub>, D] *<sub>D</sub> W<sub>in</sub>[D, F]</li>
+<li>Out[B<sub>X</sub>, D] = Tmp[B<sub>X</sub>, F] *<sub>F</sub> W<sub>out</sub>[F, D]</li>
+<li>Loss[B<sub>X</sub>] = ...</li>
+</ol>
+<p><strong>反向传播：</strong> 需要计算 dW<sub>out</sub>[F, D], dW<sub>in</sub>[D, F]</p>
+<ol>
+<li>dOut[B<sub>X</sub>, D] = ...</li>
+<li>dW<sub>out</sub>[F, D] {U<sub>X</sub>} = Tmp[B<sub>X</sub>, F] *<sub>B</sub> dOut[B<sub>X</sub>, D]</li>
+<li>dW<sub>out</sub>[F, D] = <strong>AllReduce</strong>(dW<sub>out</sub>[F, D] {U<sub>X</sub>}) (<em>不在关键路径上，可异步执行</em>)</li>
+<li>dTmp[B<sub>X</sub>, F] = dOut[B<sub>X</sub>, D] *<sub>D</sub> W<sub>out</sub>[F, D]</li>
+<li>dW<sub>in</sub>[D, F] {U<sub>X</sub>} = In[B<sub>X</sub>, D] *<sub>B</sub> dTmp[B<sub>X</sub>, F]</li>
+<li>dW<sub>in</sub>[D, F] = <strong>AllReduce</strong>(dW<sub>in</sub>[D, F] {U<sub>X</sub>}) (<em>不在关键路径上，可异步执行</em>)</li>
+<li>dIn[B<sub>X</sub>, D] = dTmp[B<sub>X</sub>, F] *<sub>F</sub> W<sub>in</sub>[D, F] (<em>供前一层使用</em>)</li>
+</ol>
+</div>
+<p>注：虽然全局损失形式上是 <strong>AllReduce</strong>(Loss[B<sub>X</sub>])，但反向传播真正需要跨卡同步的只有权重梯度 <code>dW_out</code> 和 <code>dW_in</code>。</p>
+</div></details>
+<p>工程上，纯 DP 有一个非常优良的调度性质：反向传播中的梯度 <code>AllReduce</code> <strong>不在计算关键路径（critical path）上</strong>——算出 <code>dW_out</code> 后可以立刻发起异步 <code>AllReduce</code>，同时 MXU 继续计算 <code>dTmp</code> 和前一层的激活梯度，二者天然易于重叠。</p>
+<p><strong>那为什么大模型不能只用纯 DP？</strong> 因为每颗芯片都要存完整的一份参数 + Adam 优化器状态。按 10 字节/参数估算，单卡能装下的最大参数量仅为 $\text{HBM} / 10$：在拥有 96GB HBM 的 TPU v5p 上，哪怕批次只有 1 token、完全不计激活检查点，纯 DP 最多也只能塞下 <strong>~9B 参数</strong>的模型。</p>
+<p class="takeaway"><strong>显存上限：</strong>使用 Adam 优化器与纯数据并行时，单卡最大模型规模约为 $\text{num\_params} = \text{HBM per device} / 10$（TPU v5p 上仅约 9B 参数）<button type="button" class="fn-ref" data-fn="3" aria-label="注释 3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> 该估算尚未计入激活检查点显存，仅代表批次大小为 1 token 时的理论绝对上限。</span>。要训练十亿级以上的真正大模型，必须对参数和优化器状态分片。</p>
+<h3 id="纯-dp-的通信瓶颈推导">纯 DP 的通信瓶颈推导</h3>
+<p>由于前向零通信，我们只需分析单层反向传播的计算时间 $T_{\text{math}}$ 与通信时间 $T_{\text{comms}}$（设沿 ICI 的 1D 网格轴切分 $X$ 路<button type="button" class="fn-ref" data-fn="4" aria-label="注释 4">[4]</button><span class="fn-inline" id="fn-inline-4" hidden><strong>[注 4]</strong> 假设并行切分位于 ICI 域内，对应网络带宽为双向带宽 $W_{\text{ici}}$。</span>）：</p>
+<div class="formula-card">
+<div class="box-label">逐步推导 · 纯 DP 何时进入通信受限？</div>
+<ol>
+<li><strong>反向传播通信耗时 $T_{\text{comms}}$</strong>：
+<ul>
+<li>每层有 <strong>2</strong> 个权重矩阵（$W_{\text{in}}, W_{\text{out}}$），每个矩阵含 $DF$ 个 bf16 参数，即 <strong>$2DF$ 字节</strong>。</li>
+<li>根据<a href="../sharding/">第 3 节</a>，在 1D 环上对总量为 $\text{bytes}$ 的张量执行一次 <code>AllReduce</code>，耗时为 $2 \cdot \text{bytes} / W_{\text{ici}}$。</li>
+<li>因此，单层 2 次权重梯度 <code>AllReduce</code> 的总通信时间为：</li>
+</ul>
+</li>
+</ol>
+<p>\[T_{\text{comms}} = \underbrace{2}_{\text{两个权重矩阵}} \times \underbrace{\frac{2 \cdot (2DF)}{W_{\text{ici}}}}_{\text{单次 AllReduce}} = \frac{8DF}{W_{\text{ici}}}\]</p>
+<ol start="2">
+<li><strong>反向传播计算耗时 $T_{\text{math}}$</strong>：
+<ul>
+<li>反向传播包含 <strong>4</strong> 次矩阵乘法（<code>dW_out</code>, <code>dTmp</code>, <code>dW_in</code>, <code>dIn</code>），每次涉及的本地批次为 $B/X$，计算量为 $2 \cdot (B/X) \cdot D \cdot F$ FLOPs。</li>
+<li>单层反向总计算时间为：</li>
+</ul>
+</li>
+</ol>
+<p>\[T_{\text{math}} = \underbrace{4}_{\text{4 次反向 Matmul}} \times \frac{2(B/X)DF}{C} = \frac{8BDF}{X \cdot C}\]</p>
+<ol start="3">
+<li><strong>重叠执行与计算受限条件</strong>：
+<ul>
+<li>重叠执行后，单层耗时 $T \approx \max(T_{\text{math}}, T_{\text{comms}}) = 8DF \cdot \max\!\left(\frac{B}{XC}, \frac{1}{W_{\text{ici}}}\right)$。</li>
+<li>令 $T_{\text{math}} > T_{\text{comms}}$，两边约去公因子 $8DF$：</li>
+</ul>
+</li>
+</ol>
+<p>\[\frac{8BDF}{X \cdot C} > \frac{8DF}{W_{\text{ici}}} \;\Longrightarrow\; \frac{B}{X \cdot C} > \frac{1}{W_{\text{ici}}} \;\Longrightarrow\; \frac{B}{X} > \frac{C}{W_{\text{ici}}}\]</p>
+</div>
+<p>结论极其对称：单卡计算受限要求 $B > C/W_{\text{hbm}} \approx 240$；而纯 DP 集群计算受限要求<strong>单卡批次大小 $B/X$ 大于 ICI 互连的算术强度 $C/W_{\text{ici}}$</strong>——根源同样是计算量随批次线性增长，而通信量（权重大小）与批次无关。</p>
+<p>代入 <strong>TPU v5p</strong> 真实参数（$C = 4.59 \times 10^{14}\text{ FLOPs/s}$，单轴双向 ICI 带宽 $W_{\text{ici}} = 2 \times 90\text{ GB/s} = 1.8 \times 10^{11}\text{ B/s}$）：</p>
+<ul>
+<li><strong>1D ICI 轴</strong>（$M_X = 1$）：$B/X > 4.59\times 10^{14} / 1.8\times 10^{11} \approx \mathbf{2{,}550}$ tokens/卡。</li>
+<li><strong>3D ICI 全轴</strong>（$M_X = 3$）：当某种并行策略横跨 $M_X$ 条硬件网格轴时，可用聚合链路带宽放大约 $M_X$ 倍，集合通信耗时按 $\propto 1/M_X$ 缩减！因此单卡批次下限降至 $2550 / 3 = \mathbf{850}$ tokens/卡——即使跑满整个 8,960 芯片的 TPU v5p Pod，也只需 7.6M tokens 批次即可保持计算受限。</li>
+</ul>
+<div class="intuition-box">
+<div class="box-label">工程延伸 · 上下文并行（Context Parallelism）与 Ring Attention</div>
+<p>注意本章中的 $B$ 始终是<strong>以 token 为单位</strong>的全局批次大小（$\text{sequence\_batch} \times T$）。对 MLP 层而言，所有 token 彼此独立——切分样本维度（Data Parallelism）与切分序列维度（<strong>Context / Sequence Parallelism</strong>）在数学和通信上完全等价。</p>
+<p>唯一对序列边界敏感的是注意力层（Attention），因为每个 Query 需要访问同一序列中的全部 Key/Value。工程上（如 Megatron-LM / PyTorch Context Parallelism）通过 <strong>Ring Attention</strong> 解决：把序列按块切分到多张卡，在芯片环上循环传递 KV（或 Q）块，同时用当前本地块上的 FlashAttention 计算去重叠下一次环形通信，从而将长上下文（128k–1M）的显存与计算无缝并入数据并行维度。</p>
+</div>
+<hr>
+<h2 id="03-全分片数据并行fsdp-zero-1-2-3"><span class="step-badge">03</span> 全分片数据并行（FSDP / ZeRO-1, 2, 3）</h2>
+<p><strong>分片定义：</strong> $\text{In}[B_X, D] \cdot_D W_{\text{in}}[D_X, F] \cdot_F W_{\text{out}}[F, D_X] \rightarrow \text{Out}[B_X, D]$</p>
+<p><strong>全分片数据并行（FSDP / ZeRO 分片）</strong><a class="cite-ref" href="#ref-zero" title="ZeRO: Memory optimizations toward training Trillion parameter models">[Rajbhandari et al., 2019]</a>解决的正是纯 DP 的两大冗余：所有芯片重复存储 $N$ 份相同的权重与优化器状态，且在每个训练步末重复执行 $N$ 次完全相同的 Adam 参数更新。</p>
+<p>从系统存储层次视角看，FSDP 相当于把集群所有芯片的 HBM 池化成一个分布式参数存储池，在算到某一层之前，像硬件预取器（prefetcher）一样提前通过 <code>AllGather</code> 将该层权重加载到当前芯片，算完立即释放，显存峰值仅增加单层权重。</p>
+<figure class="book-figure"><img src="../../assets/img/fsdp.png" alt="图：FSDP 沿数据并行轴 $X$ 对 $W_{\text{in}}$ 的收缩维和 $W_{\text{out}}$ 的输出维分片（优化器状态同步沿 $X$ 分片）。由于激活值（左侧）未沿收缩维分片，矩阵乘法前必须对权重执行 AllGath" loading="lazy" /><figcaption><b>图：</b>FSDP 沿数据并行轴 $X$ 对 $W_{\text{in}}$ 的收缩维和 $W_{\text{out}}$ 的输出维分片（优化器状态同步沿 $X$ 分片）。由于激活值（左侧）未沿收缩维分片，矩阵乘法前必须对权重执行 <code>AllGather</code> 收集完整矩阵。</figcaption></figure>
+<p>回顾<a href="../sharding/">第 3 节</a>的核心恒等式：<strong>$\text{AllReduce} \equiv \text{ReduceScatter} + \text{AllGather}$</strong>。这正是 DeepSpeed ZeRO 与 PyTorch FSDP2 实现“零冗余且零额外通信”的数学密码：</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>ZeRO-1 / ZeRO-2（梯度与优化器分片）</h4>
+    - <strong>ZeRO-1</strong>：只对 fp32 优化器状态分片（单卡静态显存从 10B 降至 $2 + 8/X$ 字节/参数）。
+    - <strong>ZeRO-2</strong>：进一步对梯度分片，反向把 `AllReduce` 拆成 `ReduceScatter` 同步梯度，各卡仅更新自己的优化器分片，再用 `AllGather` 广播更新后的权重。</div>
+<div class="compare-card"><h4>ZeRO-3 / FSDP / PyTorch FSDP2（全分片）</h4>
+    - 将<strong>权重、梯度、优化器状态</strong>全部按轴 $X$ 切分，单卡静态显存降至 <strong>$10/X$ 字节/参数</strong>。
+    - 前向按层预取 `AllGather(W)`，用完即弃；反向 `ReduceScatter(dW)` + 预取 `AllGather(W)`。在 PyTorch FSDP2 中，通过 `DTensor` 按单个参数张量独立管理分片与异步预取，显著降低内存碎片。</div>
+</div>
+<details class="problem-details"><summary>展开查看：FSDP（ZeRO-3）完整前向与反向算法</summary><div class="details-body"><div class="algorithm"><p><strong>全分片数据并行（FSDP）：</strong></p>
+<p><strong>前向传播：</strong> 需要计算 Loss[B<sub>X</sub>]</p>
+<ol>
+<li>W<sub>in</sub>[D, F] = <strong>AllGather</strong>(W<sub>in</sub>[D<sub>X</sub>, F]) (<em>不在关键路径上，可在前一层计算时预取</em>)</li>
+<li>Tmp[B<sub>X</sub>, F] = In[B<sub>X</sub>, D] *<sub>D</sub> W<sub>in</sub>[D, F] (<em>用完后即可丢弃 W<sub>in</sub>[D, F]</em>)</li>
+<li>W<sub>out</sub>[F, D] = <strong>AllGather</strong>(W<sub>out</sub>[F, D<sub>X</sub>]) (<em>不在关键路径上，可在前一层计算时预取</em>)</li>
+<li>Out[B<sub>X</sub>, D] = Tmp[B<sub>X</sub>, F] *<sub>F</sub> W<sub>out</sub>[F, D]</li>
+<li>Loss[B<sub>X</sub>] = ...</li>
+</ol>
+<p><strong>反向传播：</strong> 需要计算 dW<sub>out</sub>[F, D<sub>X</sub>], dW<sub>in</sub>[D<sub>X</sub>, F]</p>
+<ol>
+<li>dOut[B<sub>X</sub>, D] = ...</li>
+<li>dW<sub>out</sub>[F, D] {U<sub>X</sub>} = Tmp[B<sub>X</sub>, F] *<sub>B</sub> dOut[B<sub>X</sub>, D]</li>
+<li>dW<sub>out</sub>[F, D<sub>X</sub>] = <strong>ReduceScatter</strong>(dW<sub>out</sub>[F, D] {U<sub>X</sub>}) (<em>不在关键路径上，可异步执行</em>)</li>
+<li>W<sub>out</sub>[F, D] = <strong>AllGather</strong>(W<sub>out</sub>[F, D<sub>X</sub>]) (<em>可提前预取</em>)</li>
+<li>dTmp[B<sub>X</sub>, F] = dOut[B<sub>X</sub>, D] *<sub>D</sub> W<sub>out</sub>[F, D] (<em>用完后即可丢弃 W<sub>out</sub>[F, D]</em>)</li>
+<li>dW<sub>in</sub>[D, F] {U<sub>X</sub>} = In[B<sub>X</sub>, D] *<sub>B</sub> dTmp[B<sub>X</sub>, F]</li>
+<li>dW<sub>in</sub>[D<sub>X</sub>, F] = <strong>ReduceScatter</strong>(dW<sub>in</sub>[D, F] {U<sub>X</sub>}) (<em>不在关键路径上，可异步执行</em>)</li>
+<li>W<sub>in</sub>[D, F] = <strong>AllGather</strong>(W<sub>in</sub>[D<sub>X</sub>, F]) (<em>可提前预取</em>)</li>
+<li>dIn[B<sub>X</sub>, D] = dTmp[B<sub>X</sub>, F] *<sub>F</sub> W<sub>in</sub>[D, F] (<em>供前一层使用，用完即弃 W<sub>in</sub>[D, F]</em>)</li>
+</ol>
+</div></div></details>
+<h3 id="fsdp-的通信瓶颈推导为什么几乎免费">FSDP 的通信瓶颈推导：为什么“几乎免费”？</h3>
+<p>虽然 FSDP 在前向传播中新增了两次权重 <code>AllGather</code>，且反向传播里为了重用权重又要 <code>AllGather</code> 一次<button type="button" class="fn-ref" data-fn="5" aria-label="注释 5">[5]</button><span class="fn-inline" id="fn-inline-5" hidden><strong>[注 5]</strong> 严格来说，FSDP 前向新增了纯 DP 没有的通信，总通信量从纯 DP 的 $8DF$ 变为前向 $4DF$ + 反向 $8DF$ = $12DF$；但由于前向与反向的计算量也分别是 $4BDF/X$ 和 $8BDF/X$，两个阶段的计算通信比完全一致，因此整体的通信屋顶线阈值保持不变。</span>，但拆开每一步的算术强度，你会发现它的屋顶线和纯 DP <strong>一模一样</strong>：</p>
+<div class="formula-card">
+<div class="box-label">逐步推导 · FSDP 的计算通信比（前向 & 反向一致）</div>
+<ol>
+<li>
+<p><strong>前向传播（2 次 Matmul + 2 次权重 AllGather）</strong>：</p>
+<ul>
+<li>
+<p>计算时间：每次矩阵乘法为 $2(B/X)DF$ FLOPs，共 2 次：</p>
+<p>\[T_{\text{math}}^{\text{fwd}} = \frac{2 \times 2(B/X)DF}{C} = \frac{4BDF}{X \cdot C}\]</p>
+</li>
+<li>
+<p>通信时间：<code>AllGather</code> 耗时为 <code>AllReduce</code> 的一半，即 $\text{bytes}/W_{\text{ici}}$；每个矩阵 $2DF$ 字节，共 2 次：</p>
+<p>\[T_{\text{comms}}^{\text{fwd}} = \frac{2 \times 2DF}{W_{\text{ici}}} = \frac{4DF}{W_{\text{ici}}}\]</p>
+</li>
+<li>
+<p>重叠执行耗时 $T^{\text{fwd}} \approx 4DF \cdot \max\!\left(\frac{B}{XC}, \frac{1}{W_{\text{ici}}}\right)$。令 $T_{\text{math}}^{\text{fwd}} > T_{\text{comms}}^{\text{fwd}}$，两边约去 $4DF$：</p>
+<p>\[\frac{B}{X \cdot C} > \frac{1}{W_{\text{ici}}} \;\Longrightarrow\; \frac{B}{X} > \frac{C}{W_{\text{ici}}}\]</p>
+</li>
+</ul>
+</li>
+<li>
+<p><strong>反向传播交叉验证（4 次 Matmul + 2 次 ReduceScatter + 2 次 AllGather）</strong>：</p>
+<ul>
+<li>计算时间：$T_{\text{math}}^{\text{bwd}} = \frac{8BDF}{X \cdot C}$（恰好是前向的 2 倍）。</li>
+<li>通信时间：2 次 <code>ReduceScatter</code>（$4DF / W_{\text{ici}}$）+ 2 次 <code>AllGather</code>（$4DF / W_{\text{ici}}$）$= \frac{8DF}{W_{\text{ici}}}$（同样恰好是前向的 2 倍！）。</li>
+<li>比值完全不变：若横跨 $M_X$ 条网格轴，临界条件统一为：</li>
+</ul>
+</li>
+</ol>
+<p>\[\frac{B}{X} > \frac{C}{M_X \cdot W_{\text{ici}}} = \frac{2550}{M_X}\;\;(\text{TPU v5p, bf16})\]</p>
+</div>
+<p class="takeaway"><strong>黄金法则（FSDP）：</strong>在 TPU v5p 上，只要单卡批次满足 $B/X > 2550 / M_X$，你就可以无痛将纯 DP 升级为 FSDP（ZeRO-3），在不触及通信瓶颈的前提下彻底解放参数与优化器显存。</p>
+<p><strong>真实大规模训练算一笔账：</strong></p>
+<ul>
+<li><strong>DeepSeek-V2</strong>（全球批次 $B \approx 40\text{M}$ tokens）：在 3D ICI 网格（$M_X=3$，门槛 850 tokens/卡）下，仅靠 FSDP 就能线性扩展到 $40\text{M} / 850 \approx \mathbf{47{,}000}$ 颗芯片（约 5 个 TPU v5p Pod）。</li>
+<li><strong>LLaMA-3 70B</strong>（15T tokens 总算力约 $6 \times 70\text{B} \times 15\text{T} = 6.3 \times 10^{24}$ FLOPs，批次 $B = 16\text{M}$ tokens）：可拆到 $16\text{M} / 850 \approx \mathbf{18{,}823}$ 颗芯片（约 2 个 8,960 芯片 Pod）。按单卡 $4.59\times 10^{14}$ FLOPs/s、50% MFU 计算，<strong>全程仅需约 17 天</strong>！</li>
+</ul>
+<div class="intuition-box">
+<div class="box-label">反直觉陷阱 · 临界批次大小（Critical Batch Size）</div>
+<p>在芯片数 $N$ 固定时，<strong>全局批次 $B$ 越小，反而越容易陷入通信受限</strong>。理论上只要无限放大 $B$，纯 FSDP 就能扩到无限多张卡；但在优化动力学中，一旦批次超过<strong>临界批次大小</strong>，梯度噪声过低会导致样本效率边际递减甚至训练发散。因此，真实的超大规模训练工程问题几乎总是：<strong>在缩放定律锁定的较小全局批次 $B$ 下，如何把 $N$ 颗芯片喂饱？</strong> 这迫使我们引入张量并行。</p>
+</div>
+<hr>
+<h2 id="04-张量并行tensor-parallelism-megatron-lm"><span class="step-badge">04</span> 张量并行（Tensor Parallelism / Megatron-LM）</h2>
+<p><strong>分片定义：</strong> $\text{In}[B, D_Y] \cdot_D W_{\text{in}}[D, F_Y] \cdot_F W_{\text{out}}[F_Y, D] \rightarrow \text{Out}[B, D_Y]$</p>
+<p>FSDP 搬运的是<strong>权重</strong>，通信量正比于 $DF$；<strong>张量并行（TP，亦称 1D 模型并行 / Megatron 分片）</strong><a class="cite-ref" href="#ref-megatron" title="Megatron-LM: Training multi-billion parameter language models using model parallelism">[Shoeybi et al., 2019]</a>则反其道而行之——沿前馈层隐藏维度 $F$ 切分权重、沿 $D$ 切分激活，在芯片间搬运<strong>激活值</strong>，通信量正比于 $BD$。当激活体积小于权重体积时，搬运激活比搬运权重更便宜。</p>
+<figure class="book-figure"><img src="../../assets/img/model-parallelism.png" alt="图：基础张量并行示意图。激活值 A[B, DY] 仅沿 Y 轴切分（沿 X 轴复制），权重 B[D, FY] 沿输出维切分。由于只有左侧矩阵沿收缩维 $D$ 分片，计算 C[B, FY] 之前需先对 A 执行 AllGather。" loading="lazy" /><figcaption><b>图：</b>基础张量并行示意图。激活值 <b>A</b>[B, D<sub>Y</sub>] 仅沿 Y 轴切分（沿 X 轴复制），权重 <b>B</b>[D, F<sub>Y</sub>] 沿输出维切分。由于只有左侧矩阵沿收缩维 $D$ 分片，计算 <b>C</b>[B, F<sub>Y</sub>] 之前需先对 <b>A</b> 执行 <code>AllGather</code>。</figcaption></figure>
+<p><strong>Megatron-LM 的经典双矩阵配对技巧：</strong> 如果对每一层矩阵都独立切分，每次矩阵乘法后都要做一次 <code>AllReduce</code>。Megatron 分片巧妙地将 <code>W_in</code> 按<strong>列分片</strong>（<code>[D, F_Y]</code>）、将 <code>W_out</code> 按<strong>行分片</strong>（<code>[F_Y, D]</code>）：</p>
+<ol>
+<li>前半段 <code>In[B, D] * W_in[D, F_Y] -&gt; Tmp[B, F_Y]</code>：中间激活天然沿 $F$ 分片，逐元素非线性激活（GeLU / SwiGLU）直接在本地零通信完成！</li>
+<li>后半段 <code>Tmp[B, F_Y] * W_out[F_Y, D] -&gt; Out[B, D]{U_Y}</code>：仅在最后执行一次 <code>ReduceScatter</code>，直接得到 <code>Out[B, D_Y]</code>，正好衔接下一层所需的输入分片！</li>
+</ol>
+<p>整层 MLP 的通信因此被压缩为<strong>前向 1 次 <code>AllGather</code> + 1 次 <code>ReduceScatter</code></strong>（注意：二者均位于<strong>关键路径</strong>上，若不做细粒度流水/融合优化，会直接阻塞后续矩阵乘法）。</p>
+<details class="problem-details"><summary>展开查看：张量并行完整前向与反向算法</summary><div class="details-body"><div class="algorithm"><p><strong>张量并行（Tensor Parallelism）：</strong></p>
+<p><strong>前向传播：</strong> 需要计算 Loss[B]</p>
+<ol>
+<li>In[B, D] = <strong>AllGather</strong>(In[B, D<sub>Y</sub>]) <em>(在关键路径上)</em></li>
+<li>Tmp[B, F<sub>Y</sub>] = In[B, D] *<sub>D</sub> W<sub>in</sub>[D, F<sub>Y</sub>] <em>(未沿收缩维分片，无需通信)</em></li>
+<li>Out[B, D] {U<sub>Y</sub>} = Tmp[B, F<sub>Y</sub>] *<sub>F</sub> W<sub>out</sub>[F<sub>Y</sub>, D]</li>
+<li>Out[B, D<sub>Y</sub>] = <strong>ReduceScatter</strong>(Out[B, D] {U<sub>Y</sub>}) <em>(在关键路径上)</em></li>
+<li>Loss[B] = ...</li>
+</ol>
+<p><strong>反向传播：</strong> 需要计算 dW<sub>out</sub>[F<sub>Y</sub>, D], dW<sub>in</sub>[D, F<sub>Y</sub>]</p>
+<ol>
+<li>dOut[B, D<sub>Y</sub>] = ...</li>
+<li>dOut[B, D] = <strong>AllGather</strong>(dOut[B, D<sub>Y</sub>]) <em>(在关键路径上)</em></li>
+<li>dW<sub>out</sub>[F<sub>Y</sub>, D] = Tmp[B, F<sub>Y</sub>] *<sub>B</sub> dOut[B, D]</li>
+<li>dTmp[B, F<sub>Y</sub>] = dOut[B, D] *<sub>D</sub> W<sub>out</sub>[F<sub>Y</sub>, D] <em>(此处可丢弃 dOut[B, D])</em></li>
+<li>In[B, D] = <strong>AllGather</strong>(In[B, D<sub>Y</sub>]) <em>(可复用前向第 1 步结果以跳过)</em></li>
+<li>dW<sub>in</sub>[D, F<sub>Y</sub>] = In[B, D] *<sub>B</sub> dTmp[B, F<sub>Y</sub>]</li>
+<li>dIn[B, D] {U<sub>Y</sub>} = dTmp[B, F<sub>Y</sub>] *<sub>F</sub> W<sub>in</sub>[D, F<sub>Y</sub>] <em>(供前一层使用)</em></li>
+<li>dIn[B, D<sub>Y</sub>] = <strong>ReduceScatter</strong>(dIn[B, D] {U<sub>Y</sub>}) <em>(在关键路径上)</em></li>
+</ol>
+</div></div></details>
+<h3 id="张量并行的通信上限推导">张量并行的通信上限推导</h3>
+<div class="formula-card">
+<div class="box-label">逐步推导 · 为什么 TP 上限与批次大小 B 无关？</div>
+<ol>
+<li>
+<p><strong>前向计算耗时 $T_{\text{math}}$</strong>：2 次矩阵乘法，每次本地维度缩小为 $F/Y$，计算量为 $2BD(F/Y)$：</p>
+<p>\[T_{\text{math}} = \frac{4BDF}{Y \cdot C}\]</p>
+</li>
+<li>
+<p><strong>前向通信耗时 $T_{\text{comms}}$</strong>：1 次 <code>AllGather</code>（激活张量 <code>[B, D]</code>，bf16 占 $2BD$ 字节）+ 1 次 <code>ReduceScatter</code>（同样 $2BD$ 字节）：</p>
+<p>\[T_{\text{comms}} = \frac{2BD + 2BD}{W_{\text{ici}}} = \frac{4BD}{W_{\text{ici}}}\]</p>
+</li>
+<li>
+<p><strong>令 $T_{\text{math}} > T_{\text{comms}}$，两边直接约去 $4BD$</strong>（批次 $B$ 和维度 $D$ 全部消掉！）：</p>
+</li>
+</ol>
+<p>\[\frac{4BDF}{Y \cdot C} > \frac{4BD}{W_{\text{ici}}} \;\Longrightarrow\; \frac{F}{Y \cdot C} > \frac{1}{W_{\text{ici}}} \;\Longrightarrow\; F > Y \cdot \frac{C}{W_{\text{ici}}}\]</p>
+<p>若张量并行跨越 $M_Y$ 条硬件网格轴，通信时间缩小为 $1/M_Y$，得到 TP 并行度硬上限：</p>
+<p>\[Y < M_Y \cdot \frac{F}{C / W_{\text{ici}}} = M_Y \cdot \frac{F}{2550}\;\;(\text{TPU v5p})\]</p>
+</div>
+<p><strong>关键推论：该上限与计算精度完全无关！</strong> 例如在 TPU v5p 上从 bf16 切换至 int8，峰值算力 $C$ 翻倍使 $C/W_{\text{ici}}$ 从 2550 升至 5100，但同时每个激活元素的通信字节数从 2B 减半至 1B，公式分子分母中的因子 2 精确抵消。</p>
+<p><strong>真实模型验证：</strong></p>
+<ul>
+<li><strong>LLaMA-3 70B</strong>（$D=8192, F \approx 30{,}000$）：单轴 $F/2550 \approx 11.8$。8 路 TP（要求 $F \gtrsim 20\text{k}$）游刃有余，但 16 路 TP 就会撞上通信墙。</li>
+<li><strong>Gemma 7B</strong>（$F \approx 50{,}000$）：单轴 $F/2550 \approx 19.6$，因此可以顺畅扩展到 16 路 TP。</li>
+</ul>
+<p class="takeaway"><strong>黄金法则（TP）：</strong>当 $Y > M_Y \cdot F / 2550$ 时，张量并行就会变成通信受限。对于主流大模型，单轴 TP 的有效天花板通常落在 <strong>8–16 路</strong>，且不受批次大小影响。</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>Pure DP / FSDP（搬运权重）</h4>
+    - <strong>通信对象</strong>：权重 $W$ / 梯度 $dW$（$\propto DF$）。
+    - <strong>调度特性</strong>：不在关键路径上，支持前向预取 + 反向异步归约。
+    - <strong>瓶颈阈值</strong>：受限于<strong>单卡批次</strong> $B/X > 2550 / M_X$。</div>
+<div class="compare-card"><h4>Tensor Parallelism（搬运激活）</h4>
+    - <strong>通信对象</strong>：隐藏层激活 $In, Out$（$\propto BD$）。
+    - <strong>调度特性</strong>：位于关键路径上，对链路延迟与带宽敏感。
+    - <strong>瓶颈阈值</strong>：受限于<strong>模型宽度</strong> $Y < M_Y \cdot F / 2550$，与 $B$ 无关。</div>
+</div>
+<hr>
+<h2 id="05-混合-fsdp-tp-与最优切分公式-xtextopt"><span class="step-badge">05</span> 混合 FSDP + TP 与最优切分公式 $X_{\text{opt}}$</h2>
+<p><strong>分片定义：</strong> $\text{In}[B_X, D_Y] \cdot_D W_{\text{in}}[D_X, F_Y] \cdot_F W_{\text{out}}[F_Y, D_X] \rightarrow \text{Out}[B_X, D_Y]$</p>
+<p>既然 FSDP 搬运权重、TP 搬运激活，把二者在正交的两条网格轴（$X$ 轴做 FSDP、$Y$ 轴做 TP，总芯片数 $N = X \cdot Y$）上叠加，就会产生绝妙的<strong>双向减负效应</strong>：</p>
+<ul>
+<li><strong>FSDP 帮 TP 减负</strong>：激活已被 $X$ 路切分，TP 的 $\mathbf{AllGather}_Y([B_X, D_Y])$ 通信量缩小为原来的 <strong>$1/X$</strong>。</li>
+<li><strong>TP 帮 FSDP 减负</strong>：权重已被 $Y$ 路切分，FSDP 的 $\mathbf{AllGather}_X([D_X, F_Y])$ 通信量缩小为原来的 <strong>$1/Y$</strong>。</li>
+</ul>
+<figure class="book-figure"><img src="../../assets/img/mixed-fsdp-model-parallelism.png" alt="图：混合 FSDP + 张量并行示意图。权重矩阵同时沿两维正交切分，集群内没有任何模型参数的冗余复制。" loading="lazy" /><figcaption><b>图：</b>混合 FSDP + 张量并行示意图。权重矩阵同时沿两维正交切分，集群内没有任何模型参数的冗余复制。</figcaption></figure>
+<details class="problem-details"><summary>展开查看：混合 FSDP + 张量并行完整前向与反向算法</summary><div class="details-body"><div class="algorithm"><p><strong>前向传播：</strong> 需要计算 Loss[B]</p>
+<ol>
+<li>In[B<sub>X</sub>, D] = <strong>AllGather</strong><sub>Y</sub>(In[B<sub>X</sub>, D<sub>Y</sub>]) <em>(在关键路径上)</em></li>
+<li>W<sub>in</sub>[D, F<sub>Y</sub>] = <strong>AllGather</strong><sub>X</sub>(W<sub>in</sub>[D<sub>X</sub>, F<sub>Y</sub>]) <em>(可提前预取)</em></li>
+<li>Tmp[B<sub>X</sub>, F<sub>Y</sub>] = In[B<sub>X</sub>, D] *<sub>D</sub> W<sub>in</sub>[D, F<sub>Y</sub>]</li>
+<li>W<sub>out</sub>[F<sub>Y</sub>, D] = <strong>AllGather</strong><sub>X</sub>(W<sub>out</sub>[F<sub>Y</sub>, D<sub>X</sub>]) <em>(可提前预取)</em></li>
+<li>Out[B<sub>X</sub>, D] {U<sub>Y</sub>} = Tmp[B<sub>X</sub>, F<sub>Y</sub>] *<sub>F</sub> W<sub>out</sub>[F<sub>Y</sub>, D]</li>
+<li>Out[B<sub>X</sub>, D<sub>Y</sub>] = <strong>ReduceScatter</strong><sub>Y</sub>(Out[B<sub>X</sub>, D] {U<sub>Y</sub>}) <em>(在关键路径上)</em></li>
+<li>Loss[B<sub>X</sub>] = ...</li>
+</ol>
+<p><strong>反向传播：</strong> 需要计算 dW<sub>out</sub>[F<sub>Y</sub>, D<sub>X</sub>], dW<sub>in</sub>[D<sub>X</sub>, F<sub>Y</sub>]</p>
+<ol>
+<li>dOut[B<sub>X</sub>, D<sub>Y</sub>] = ...</li>
+<li>dOut[B<sub>X</sub>, D] = <strong>AllGather</strong><sub>Y</sub>(dOut[B<sub>X</sub>, D<sub>Y</sub>]) <em>(在关键路径上)</em></li>
+<li>dW<sub>out</sub>[F<sub>Y</sub>, D] {U<sub>X</sub>} = Tmp[B<sub>X</sub>, F<sub>Y</sub>] *<sub>B</sub> dOut[B<sub>X</sub>, D]</li>
+<li>dW<sub>out</sub>[F<sub>Y</sub>, D<sub>X</sub>] = <strong>ReduceScatter</strong><sub>X</sub>(dW<sub>out</sub>[F<sub>Y</sub>, D] {U<sub>X</sub>})</li>
+<li>W<sub>out</sub>[F<sub>Y</sub>, D] = <strong>AllGather</strong><sub>X</sub>(W<sub>out</sub>[F<sub>Y</sub>, D<sub>X</sub>]) <em>(可提前预取)</em></li>
+<li>dTmp[B<sub>X</sub>, F<sub>Y</sub>] = dOut[B<sub>X</sub>, D] *<sub>D</sub> W<sub>out</sub>[F<sub>Y</sub>, D] <em>(此处可丢弃 dOut[B, D])</em></li>
+<li>In[B<sub>X</sub>, D] = <strong>AllGather</strong><sub>Y</sub>(In[B<sub>X</sub>, D<sub>Y</sub>]) <em>(不在关键路径上 + 可与上一层第 2 步共享)</em></li>
+<li>dW<sub>in</sub>[D, F<sub>Y</sub>] {U<sub>X</sub>} = In[B<sub>X</sub>, D] *<sub>B</sub> dTmp[B<sub>X</sub>, F<sub>Y</sub>]</li>
+<li>dW<sub>in</sub>[D<sub>X</sub>, F<sub>Y</sub>] = <strong>ReduceScatter</strong><sub>X</sub>(dW<sub>in</sub>[D, F<sub>Y</sub>] {U<sub>X</sub>})</li>
+<li>W<sub>in</sub>[D, F<sub>Y</sub>] = <strong>AllGather</strong><sub>X</sub>(W<sub>in</sub>[D<sub>X</sub>, F<sub>Y</sub>]) <em>(可提前预取)</em></li>
+<li>dIn[B<sub>X</sub>, D] {U<sub>Y</sub>} = dTmp[B<sub>X</sub>, F<sub>Y</sub>] *<sub>F</sub> W<sub>in</sub>[D, F<sub>Y</sub>] <em>(供前一层使用)</em></li>
+<li>dIn[B<sub>X</sub>, D<sub>Y</sub>] = <strong>ReduceScatter</strong><sub>Y</sub>(dIn[B<sub>X</sub>, D] {U<sub>Y</sub>}) <em>(在关键路径上)</em></li>
+</ol>
+</div>
+<p>虽然通信步骤变多了，但因为每一步都在更细的分片上执行，每次 <code>AllGather</code> 和 <code>ReduceScatter</code> 的实际数据量都大幅缩水。</p>
+</div></details>
+<p>动手体验一下四种并行策略在不同批次大小、模型宽度和芯片规模下的显存占用与通信瓶颈切换吧：</p>
+<div class="interactive-widget" data-widget="training-parallelism"></div>
+<h3 id="完整代数推导最优配比-xtextopt-与最低单卡批次">完整代数推导：最优配比 $X_{\text{opt}}$ 与最低单卡批次</h3>
+<p>给定总芯片数 $N = X \cdot Y$，FSDP 占用 $M_X$ 条硬件轴、TP 占用 $M_Y$ 条硬件轴（对 3D Torus 有 $M_X + M_Y = 3$）。如何分配 $X$ 和 $Y$ 才能把通信时间压到最低？</p>
+<div class="formula-card">
+<div class="box-label">逐步推导 · 第一步：求通信最小化的最优切分 $X_{\text{opt}}$</div>
+<ol>
+<li><strong>写出前向三个时间项</strong>（前向单位 FLOP 通信比最高，作为屋顶线基准）：</li>
+</ol>
+<p>\[T_{\text{FSDP comms}} = \frac{4DF}{Y \cdot W_{\text{ici}} \cdot M_X}, \qquad T_{\text{TP comms}} = \frac{4BD}{X \cdot W_{\text{ici}} \cdot M_Y}, \qquad T_{\text{math}} = \frac{4BDF}{N \cdot C}\]</p>
+<ol start="2">
+<li><strong>假设 $X$、$Y$ 轴通信可完全重叠</strong>（允许 $X, Y$ 暂取连续正实数），总通信时间为二者较大值。将 $Y = N / X$ 代入 $T_{\text{FSDP comms}}$，统一写成关于 $X$ 的函数：</li>
+</ol>
+<p>\[T_{\text{comms}}(X) = \max\!\left(T_{\text{FSDP comms}}, T_{\text{TP comms}}\right) = \frac{4D}{W_{\text{ici}}} \max\!\left(\frac{F \cdot X}{N \cdot M_X},\; \frac{B}{X \cdot M_Y}\right)\]</p>
+<ol start="3">
+<li><strong>求极小值点</strong>：$T_{\text{math}}$ 与 $(X, Y)$ 分配无关，只需最小化 $T_{\text{comms}}(X)$。由于第一项随 $X$ 严格单调递增、第二项随 $X$ 严格单调递减，二者的最大值必然在<strong>两项精确相等</strong>处取得全局最小值：</li>
+</ol>
+<p>\[\frac{F \cdot X_{\text{opt}}}{N \cdot M_X} = \frac{B}{X_{\text{opt}} \cdot M_Y}\]</p>
+<p>两边同乘 $X_{\text{opt}} \cdot N \cdot M_X / F$，直接解得：</p>
+<p>\[X_{\text{opt}}^2 = \frac{B}{F} \frac{M_X}{M_Y} N \;\Longrightarrow\; X_{\text{opt}} = \sqrt{\frac{B}{F} \frac{M_X}{M_Y} N}, \qquad Y_{\text{opt}} = \frac{N}{X_{\text{opt}}} = \sqrt{\frac{F}{B} \frac{M_Y}{M_X} N}\]</p>
+</div>
+<p><strong>代入实战数字：</strong> 取 $N = 64$（$4 \times 4 \times 4$ 芯片切片）、$B = 48{,}000$、$F = 32{,}768$（假设 $M_X = M_Y$），算得 $X_{\text{opt}} \approx \sqrt{\frac{48000}{32768} \times 64} \approx 13.9$，因此选择最接近的 2 的幂次 <strong>$X = 16$（FSDP）、$Y = 4$（TP）</strong>。</p>
+<div class="formula-card">
+<div class="box-label">逐步推导 · 第二步：为什么单卡最低批次暴降到 $2550^2 / (2F) \approx 100$？</div>
+<p>令 $\alpha \equiv C / W_{\text{ici}}$ 表示单轴 ICI 的算术强度（TPU v5p 为 2550）。系统处于计算受限的条件是 $T_{\text{comms}}(X_{\text{opt}}) < T_{\text{math}}$：</p>
+<ol>
+<li><strong>将 $X_{\text{opt}}$ 代回 $T_{\text{FSDP comms}}$</strong>（此时与 $T_{\text{TP comms}}$ 相等）：</li>
+</ol>
+<p>\[T_{\text{comms}}(X_{\text{opt}}) = \frac{4DF}{N \cdot W_{\text{ici}} \cdot M_X} \cdot \sqrt{\frac{B}{F} \frac{M_X}{M_Y} N} = \frac{4D}{W_{\text{ici}}} \sqrt{\frac{B \cdot F}{M_X \cdot M_Y \cdot N}}\]</p>
+<ol start="2">
+<li><strong>计算算力时间与通信时间之比</strong>（约去公因子 $4D$，并用 $W_{\text{ici}} / C = 1/\alpha$ 替换）：</li>
+</ol>
+<p>\[\frac{T_{\text{math}}}{T_{\text{comms}}} = \frac{\dfrac{4BDF}{N \cdot C}}{\dfrac{4D}{W_{\text{ici}}} \sqrt{\dfrac{BF}{M_X M_Y N}}} = \frac{1}{\alpha} \cdot \frac{BF}{N} \cdot \sqrt{\frac{M_X M_Y N}{BF}} = \frac{\sqrt{BF}\sqrt{M_X M_Y}}{\alpha \sqrt{N}}\]</p>
+<p>注意这个美妙的标度律：计算时间 $\propto B$，而最优混合通信时间仅 $\propto \sqrt{B}$，因此算通比按 $\sqrt{B}$ 增长！</p>
+<ol start="3">
+<li><strong>令 $T_{\text{math}} / T_{\text{comms}} > 1$，两边平方整理</strong>：</li>
+</ol>
+<p>\[\frac{B \cdot F \cdot M_X M_Y}{\alpha^2 \cdot N} > 1 \;\Longrightarrow\; \frac{B}{N} > \frac{\alpha^2}{M_X M_Y F}\]</p>
+<ol start="4">
+<li><strong>代入 TPU v5p 3D Torus 数值</strong>：$M_X + M_Y = 3 \implies M_X M_Y = 1 \times 2 = 2$，$\alpha = 2550$，$F = 32{,}768$：</li>
+</ol>
+<p>\[\frac{B}{N} > \frac{2550^2}{2 \times 32{,}768} = \frac{6{,}502{,}500}{65{,}536} \approx \mathbf{99.2\text{ tokens/芯片}}\]</p>
+</div>
+<p class="takeaway"><strong>黄金法则（混合 FSDP + TP）：</strong>最优 FSDP 路数为 $X_{\text{opt}} = \sqrt{\frac{B}{F}\frac{M_X}{M_Y}N}$，它将计算受限的单卡最小批次门槛从纯 3D FSDP 的 <strong>850 tokens/卡</strong> 压缩到了 $\frac{2550^2}{2F} \approx \mathbf{100\text{ tokens/卡}}$——整整降低了 <strong>8 倍</strong>！</p>
+<p>下面两张图从两个视角验证了这一理论推导：</p>
+<figure class="book-figure"><img src="../../assets/img/mixed-fsdp-comms-2.png" alt="图：在 $F=30\text{k}$ 的 TPU v5p $4 \times 4 \times 4$ 切片上，不同策略的 FLOPs 与通信耗时比。纯 TP 与批次大小 $B$ 无关（水平线）；理想混合 FSDP + TP 按 $\sqrt" loading="lazy" /><figcaption><b>图：</b>在 $F=30\text{k}$ 的 TPU v5p $4 \times 4 \times 4$ 切片上，不同策略的 FLOPs 与通信耗时比。纯 TP 与批次大小 $B$ 无关（水平线）；理想混合 FSDP + TP 按 $\sqrt{B}$ 增长；纯 FSDP 按 $B$ 线性增长。在单卡批次 100–850 的中等区间内，唯有混合 FSDP + TP 能保持比值 $>1$。</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/img/math-comms-time.png" alt="图：TPU v5p $16 \times 16 \times 16$（4096 芯片）切片上各并行策略的通信耗时对比。黑色虚线代表矩阵乘法 FLOPs 耗时，位于黑线上方的曲线即通信受限。批次低于约 $4\text{e}5\text{–}6" loading="lazy" /><figcaption><b>图：</b>TPU v5p $16 \times 16 \times 16$（4096 芯片）切片上各并行策略的通信耗时对比。黑色虚线代表矩阵乘法 FLOPs 耗时，位于黑线上方的曲线即通信受限。批次低于约 $4\text{e}5\text{–}6\text{e}5$ 时全部策略进入通信受限，与理论公式 $4096 \times 2550^2 / (2 \times 8192 \times 4) = 4\text{e}5$ 高度吻合。</figcaption></figure>
+<p>拖动下方交互式屋顶线图表的滑块，亲自观察不同 FSDP/TP 切分比例下，计算线与通信线如何相交（最佳切分 <code>FSDP=512, TP=8</code> 在约 <code>4e5</code> 处跨过拐点；任何更高 TP 配置在所有批次下均受限于通信，更低 TP 则需要更大批次）：</p>
+<figure class="plotly-embed">
+<div class="plotly-embed"><iframe src="../../assets/plotly/training-roofline.html" title="MLP roofline for mixed FSDP/TP" loading="lazy" scrolling="no"></iframe></div>
+  <figcaption><b>图：</b>基于推导公式 $T_{\text{FSDP comms}}$、$T_{\text{TP comms}}$ 与 $T_{\text{math}}$ 绘制的 TPU v5p $16 \times 16 \times 16$（$D=8192, F=32768$）前向 MLP 屋顶线。拖动滑块切换 FSDP/TP 比例，阴影区域对应通信受限区间。</figcaption>
+</figure>
+<hr>
+<h2 id="06-流水线并行pipeline-parallelism1f1b交错与-dualpipe"><span class="step-badge">06</span> 流水线并行（Pipeline Parallelism：1F1B、交错与 DualPipe）</h2>
+<p>前面三种策略都是在<strong>单层内部</strong>切分批次或张量维度；<strong>流水线并行（PP）</strong>则沿<strong>网络深度（层维度 $L$）</strong>将模型切分到 $P$（即网格轴 $Z$）个阶段（stage）上，权重形状写作 $W_{\text{in}}[L_Z, D_X, F_Y]$。</p>
+<p><strong>标准 4 步执行流：</strong></p>
+<ol>
+<li>输入数据送入 Stage 0（TPU 0），各 Stage 仅持有自己负责的连续若干层权重。</li>
+<li>Stage 0 计算完本地层后，将边界激活通过点对点（P2P）通信发往 Stage 1，逐跳流向最后一个 Stage。</li>
+<li>最后一个 Stage 计算损失与激活梯度 $\partial L / \partial x_L$。</li>
+<li>反向传播按相反顺序，在每个 Stage 计算权重梯度 $\partial L / \partial W_i$ 与输入梯度 $\partial L / \partial x_{i-1}$，并仅将 $\partial L / \partial x_{i-1}$ 传回上一个 Stage。</li>
+</ol>
+<details class="problem-details"><summary>展开查看：可直接运行的 JAX 流水线并行教学伪代码</summary><div class="details-body"><p>这段代码可在 Cloud TPU VM 上直接运行（仅用于展示跨设备激活/梯度接力机制，未包含微批次调度优化）：</p>
+<pre><code class="hljs language-python">batch_size = <span class="hljs-number">32</span>
+d_model = <span class="hljs-number">128</span>
+d_ff = <span class="hljs-number">4</span> * d_model
+
+num_layers = <span class="hljs-built_in">len</span>(jax.devices())
+
+key = jax.random.PRNGKey(<span class="hljs-number">0</span>)
+
+<span class="hljs-comment"># 假设每一层只是一次简单的矩阵乘法。</span>
+x = jax.random.normal(key, (batch_size, d_model))
+weights = jax.random.normal(key, (num_layers, d_model, d_model))
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">layer_fn</span>(<span class="hljs-params">x, weight</span>):
+  <span class="hljs-keyword">return</span> x @ weight
+
+<span class="hljs-comment"># 假设层数等于流水线阶段数：num_layers == num_pipeline_stages</span>
+intermediates = [x]
+<span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(num_layers):
+  x = layer_fn(x, weights[i])
+  intermediates.append(x)
+
+  <span class="hljs-keyword">if</span> i != num_layers - <span class="hljs-number">1</span>:
+    x = jax.device_put(x, jax.devices()[i+<span class="hljs-number">1</span>])
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">loss_fn</span>(<span class="hljs-params">batch</span>):
+  <span class="hljs-keyword">return</span> jnp.mean(batch ** <span class="hljs-number">2</span>)  <span class="hljs-comment"># 构造一个虚拟的损失函数</span>
+
+loss, dx = jax.value_and_grad(loss_fn)(x)
+
+<span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(num_layers - <span class="hljs-number">1</span>, -<span class="hljs-number">1</span>, -<span class="hljs-number">1</span>):
+  _, f_vjp = jax.vjp(layer_fn, intermediates[i], weights[i])
+  dx, dw = f_vjp(dx)  <span class="hljs-comment"># 计算向量-雅可比积 dx @ J(L)(x[i], W[i])</span>
+  weights[i] = weights[i] - <span class="hljs-number">0.01</span> * dw  <span class="hljs-comment"># 更新权重</span>
+
+  <span class="hljs-keyword">if</span> i != <span class="hljs-number">0</span>:
+    dx = jax.device_put(dx, jax.devices()[i-<span class="hljs-number">1</span>])
+</code></pre>
+</div></details>
+<p><strong>为什么 GPU 集群高度依赖 PP，而 TPU 上相对没那么不可或缺？</strong> 因为 PP 只需在相邻 Stage 间做极小数据量的单跳点对点激活传输，对跨节点带宽要求极低——在 NVLink 局限于单机 8 卡、跨机带宽明显跌落的 GPU 集群上，PP 是跨机扩展模型规模的必选项；而 TPU 单个 Pod 内部就能用高带宽 3D Torus ICI 全互连数千颗芯片，往往靠 FSDP + TP 即可解决。</p>
+<h3 id="流水线气泡pipeline-bubble与三大调度演进">流水线气泡（Pipeline Bubble）与三大调度演进</h3>
+<p>观察上方朴素伪代码会发现一个严重的硬件利用率问题：Stage 0 算完前向后必须空等整条链路跑完前向和反向，才能执行自己的反向更新。就像 CPU 指令流水线的<strong>装填/排空停顿（fill/drain stalls）</strong>一样，这些算力空转时段被称为<strong>流水线气泡（pipeline bubble）</strong>。现代分布式框架通过三代调度技术将其逐步压缩至接近于零：</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>1. 微批次 + 1F1B（One-Forward-One-Backward）</h4>
+    将全局批次切为 $M$ 个微批次（microbatch）连续注入 $P$ 个阶段，气泡占比降至 $\frac{P-1}{M + P - 1}$（工程上通常要求 $M \ge 4P$ 将气泡压到 20% 以下）。相比 GPipe 先做完所有前向再做反向，<strong>1F1B</strong> 在稳态阶段交替执行“1 次前向 + 1 次反向”，把单卡峰值在途激活显存从 $O(M)$ 降至 $O(P)$。</div>
+<div class="compare-card"><h4>2. 交错 1F1B（Interleaved 1F1B / Megatron-LM）</h4>
+    让每个物理设备持有 $v$ 个非连续的虚拟流水线块（virtual stages，例如卡 0 负责第 1、5 层而非第 1、2 层），气泡时间直接再缩小为原来的 $1/v$，代价是点对点激活通信次数增加 $v$ 倍。</div>
+<div class="compare-card"><h4>3. 零气泡调度与 DeepSeek-V3 DualPipe</h4>
+    反向传播天然可拆分为两步矩阵乘法：依赖链上的激活梯度 <strong>$dL/dx$（$W_i @ \partial L / \partial x_{i+1}$）</strong>，以及完全脱离关键路径的权重梯度 <strong>$dL/dW$（$\partial L / \partial x_{i+1} @ x_i$）</strong>。优先调度 $dL/dx$ 打通反向依赖，把 $dL/dW$ 填入原本的空闲气泡槽；<strong>DeepSeek-V3 DualPipe</strong><a class="cite-ref" href="#ref-DeepSeek3" title="DeepSeek-V3 Technical Report">[DeepSeek-AI et al., 2024]</a>进一步采用双向注入流水线，将前向、反向与通信高度交错重叠，实现近零气泡。</div>
+</div>
+<figure class="book-figure"><img src="../../assets/img/deepseek-pipeline.png" alt="图：DeepSeek-V3 的流水线调度方案（摘自其技术报告）。橙色为前向矩阵乘法，绿色为反向激活梯度 $dL/dx$ 矩阵乘法，蓝色为反向权重梯度 $dL/dW$ 矩阵乘法。通过优先执行 $dL/dx$ 并用 $dL/dW$ 填补空隙，有" loading="lazy" /><figcaption><b>图：</b>DeepSeek-V3 的流水线调度方案（摘自其<a href="https://arxiv.org/pdf/2412.19437">技术报告</a>）。橙色为前向矩阵乘法，绿色为反向激活梯度 $dL/dx$ 矩阵乘法，蓝色为反向权重梯度 $dL/dW$ 矩阵乘法。通过优先执行 $dL/dx$ 并用 $dL/dW$ 填补空隙，有效消除了算力空转。</figcaption></figure>
+<p>使用下方计算器，联动调优 <strong>混合 FSDP×TP 的最优切分 $X_{\text{opt}}$</strong> 与 <strong>流水线气泡占比 $(P-1)/(M+P-1)$</strong>：</p>
+<div class="interactive-widget" data-widget="training-opt-split"></div>
+<hr>
+<h2 id="07-跨-pod-扩展跨越数据中心网络dcn"><span class="step-badge">07</span> 跨 Pod 扩展：跨越数据中心网络（DCN）</h2>
+<p>单个 TPU v5p SuperPod 的最大规模是 <strong>8,960 颗芯片</strong>（2,240 台宿主机）。当训练规模需要突破单 Pod 上限时，通信必须穿过宿主机网卡（NIC），经由以太网构成的<strong>数据中心网络（DCN）</strong>连接多个 Pod。正如<a href="../tpus/">第 2 节：TPU 架构</a>所述，每台 TPU v5p 宿主机约有 200Gbps（25GB/s）全双工 DCN 带宽，折合每颗 TPU 约 <strong>$W_{\text{dcn}} = 6.25\text{ GB/s}$</strong> 单向出站（egress）带宽。</p>
+<p>标准分层拓扑极其清晰：<strong>Pod 内部</strong>走高带宽 ICI（采用 FSDP + TP），<strong>Pod 之间</strong>走 DCN（采用纯数据并行，对梯度执行跨 Pod 环形 <code>AllReduce</code>）。</p>
+<div class="formula-card">
+<div class="box-label">逐步推导 · 跨 Pod 扩展的单 Pod 最小批次门槛</div>
+<p>设集群总芯片数为 $N$，单个 ICI 切片（Pod）含 $M$ 颗芯片，则总切片数为 $N / M$。</p>
+<ol>
+<li>
+<p><strong>反向传播计算时间</strong>（单芯片视角）：</p>
+<p>\[T_{\text{math}} = \frac{8BDF}{N \cdot C}\]</p>
+</li>
+<li>
+<p><strong>跨 Pod DCN 环形 AllReduce 时间</strong>：关键差异在于——切片内每多 1 颗芯片，就多出对应比例的宿主机和网卡（NIC）！因此整个切片的聚合 DCN 出站带宽随 $M$ 线性扩大为 $M \cdot W_{\text{dcn}}$：</p>
+<p>\[T_{\text{comms}} = \frac{8DF}{M \cdot W_{\text{dcn}}}\]</p>
+</li>
+<li>
+<p><strong>令 $T_{\text{math}} > T_{\text{comms}}$，两边约去 $8DF$ 并移项</strong>：</p>
+</li>
+</ol>
+<p>\[\frac{B}{N \cdot C} > \frac{1}{M \cdot W_{\text{dcn}}} \;\Longrightarrow\; \frac{B}{N / M} > \frac{C}{W_{\text{dcn}}} \;\Longrightarrow\; \frac{B}{\text{slice}} > \frac{C}{W_{\text{dcn}}}\]</p>
+<p>代入 TPU v5p 数值（$C = 4.59 \times 10^{14}$，$W_{\text{dcn}} = 6.25 \times 10^9$）：</p>
+<p>\[\frac{B}{\text{slice}} > \frac{4.59 \times 10^{14}}{6.25 \times 10^9} = \mathbf{73{,}440\text{ tokens/切片}}\]</p>
+</div>
+<p><strong>实战验证：在 TPU v5p 上以 $B = 2\text{M}$ tokens 训练 LLaMA-3 70B（$F \approx 30{,}000$）：</strong></p>
+<ul>
+<li><strong>单用 TP</strong>：最多做到 $Y = M_Y \cdot 30000 / 2550 \approx 11 \cdot M_Y$ 路。</li>
+<li><strong>单用 3D FSDP</strong>：要求 $B/N > 2550/3 = 850$，2M 批次最多只能喂饱 $\approx 2{,}400$ 颗芯片（仅占单 Pod 的四分之一）。</li>
+<li><strong>混合 FSDP + TP</strong>：单卡门槛压至 $2550^2 / (2 \times 30000) = \mathbf{108}$ tokens/卡，理论上可扩展到 $2\text{M} / 108 \approx \mathbf{18\text{k}}$ 颗芯片！</li>
+<li><strong>跨 2 个 Pod 落地配方</strong>：若 $B = 1\text{M}$，单 Pod 内直接配 <code>FSDP=1024, TP=8</code>；当 $B = 2\text{M}$ 时，用 DCN 连起 2 个 Pod（约 18k 芯片），<strong>单 Pod 批次高达 1M tokens</strong>（远超 73,440 门槛，DCN 完全不成为瓶颈），单芯片批次为 111 tokens（刚好站稳在 108 下界之上）。</li>
+</ul>
+<p class="takeaway"><strong>黄金法则（多 Pod DCN）：</strong>只要每个 Pod 分摊的批次达到约 <strong>73k tokens</strong> 以上，在 Pod 之间叠加纯数据并行跨越 DCN 扩展就是顺畅且计算受限的。</p>
+<hr>
+<h2 id="08-核心速查表tpu-训练并行策略总览"><span class="step-badge">08</span> 核心速查表：TPU 训练并行策略总览</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">策略（Strategy）</th>
+<th style="text-align:left">核心分片与通信机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>纯数据并行（DP）</strong></td>
+<td style="text-align:left">激活沿批次维分片，权重与优化器状态完整复制；反向对梯度执行异步 <code>AllReduce</code>。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>全分片数据并行（FSDP）</strong></td>
+<td style="text-align:left">激活、权重、优化器状态均沿轴 $X$ 分片；权重前向/反向即时预取 <code>AllGather</code>，梯度通过 <code>ReduceScatter</code> 同步。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>张量并行（TP / Megatron）</strong></td>
+<td style="text-align:left">激活沿 $d_{\text{model}}$ 分片，权重沿 $d_{\text{ff}}$ 分片；<code>W_in</code> 前 <code>AllGather</code> 激活，<code>W_out</code> 后 <code>ReduceScatter</code> 输出。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>混合 FSDP + TP</strong></td>
+<td style="text-align:left">正交组合上述两者：FSDP 收集的已是 TP 切分后的权重分片，TP 收集的已是 FSDP 切分后的激活分片。</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>四大策略分片公式对照：</strong></p>
+<p>\[\small
+\begin{array}{cc}
+\text{Strategy} & \text{Formula}\\
+\hline
+\text{DP} & \text{In}[B_X, D] \cdot_D W_{\text{in}}[D, F] \cdot_F W_{\text{out}}[F, D] \rightarrow \text{Out}[B_X, D] \\
+\text{FSDP} & \text{In}[B_X, D] \cdot_D W_{\text{in}}[D_X, F] \cdot_F W_{\text{out}}[F, D_X] \rightarrow \text{Out}[B_X, D] \\
+\text{TP} & \text{In}[B, D_Y] \cdot_D W_{\text{in}}[D, F_Y] \cdot_F W_{\text{out}}[F_Y, D] \rightarrow \text{Out}[B, D_Y] \\
+\text{TP + FSDP}  & \text{In}[B_X, D_Y] \cdot_D W_{\text{in}}[D_X, F_Y] \cdot_F W_{\text{out}}[F_Y, D_X] \rightarrow \text{Out}[B_X, D_Y] \\
+\hline
+\end{array}\]</p>
+<p><strong>单层计算量与通信量精确汇总</strong>（$X$ 为 FSDP 路数，$Y$ 为 TP 路数，忽略门控 einsum）：</p>
+<p>\[\small
+\begin{array}{ccc}
+\text{Strategy} & \text{Compute per layer (FLOPs)} & \text{Comms per layer (bytes, fwd + bwd)} \\
+\hline
+\text{DP} & 4BDF/X + 8BDF/X & 0 + 8DF \\
+\text{FSDP} & 4BDF/X + 8BDF/X & 4DF + 8DF \\
+\text{TP} & 4BDF/Y + 8BDF/Y & 4BD + 4BD \\
+\text{FSDP + TP} & 4BDF/(XY) + 8BDF/(XY) & (4BD/X + 4DF/Y) + (8BD/X + 8DF/Y) \\
+\hline
+\end{array}\]</p>
+<p><strong>工程决策速记清单：</strong></p>
+<ul>
+<li><strong>显存红线</strong>：AdamW 参数 + 优化器占 <code>10 bytes/param</code>，单卡纯 DP 难以超过 ~9B 参数，生产训练默认直接上 FSDP。</li>
+<li><strong>DP / FSDP 临界点</strong>：单卡批次 $< C/W$（ICI 约 <strong>2,550</strong> / $M_X$，DCN 约 <strong>71,000–73,440</strong> / Pod）即通信受限。</li>
+<li><strong>TP 临界点</strong>：$|Y| > M_Y F / 2550$ 即通信受限（主流模型约 <strong>8–16 路</strong>），与批次大小无关。</li>
+<li><strong>混合 FSDP + TP 临界点</strong>：单卡最低批次降至 $2550^2 / (2F) \approx \mathbf{100\text{ tokens}}$，是中小批次大规模集群训练的核心利器。</li>
+<li><strong>总心法</strong>：大批次或小模型用“Pod 内 FSDP + 跨 DCN 数据并行”即可轻松搞定；真正考验系统工程功底的，是在有限临界批次下压榨数万颗芯片的中间地带。</li>
+</ul>
+<hr>
+<h2 id="09-实战演练llama-2-13b-综合计算题"><span class="step-badge">09</span> 实战演练：LLaMA-2 13B 综合计算题</h2>
+<p>以下三道题以 <strong>LLaMA-2 13B</strong> 为基准模型（采用独立词嵌入与输出矩阵，以及三矩阵门控 MLP 模块）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">超参数</th>
+<th style="text-align:center">$L$</th>
+<th style="text-align:center">$D$</th>
+<th style="text-align:center">$F$</th>
+<th style="text-align:center">$N$（Q 头数）</th>
+<th style="text-align:center">$K$（KV 头数）</th>
+<th style="text-align:center">$H$（头维度）</th>
+<th style="text-align:center">$V$（词表）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>数值</strong></td>
+<td style="text-align:center">40</td>
+<td style="text-align:center">5,120</td>
+<td style="text-align:center">13,824</td>
+<td style="text-align:center">40</td>
+<td style="text-align:center">40</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">32,000</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>问题 1：</strong> 计算 LLaMA-2 13B 的总参数量。<em>提示：如<a href="../transformers/">第 4 节</a>所述，LLaMA 的门控 FFW 包含 2 个升维投影矩阵与 1 个降维投影矩阵（共 3 个 $DF$ 矩阵），其分片与通信模式与 $W_{\text{in}}$ 一致。</em></p>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><ul>
+<li><strong>FFW 参数量</strong>：$3LDF = 3 \times 40 \times 5{,}120 \times 13{,}824 \approx \mathbf{8.5 \times 10^9}$</li>
+<li><strong>注意力参数量</strong>：$4DNHL = 4 \times 5{,}120 \times 40 \times 128 \times 40 \approx \mathbf{4.2 \times 10^9}$</li>
+<li><strong>词嵌入 + 输出投影参数量</strong>：$2VD = 2 \times 32{,}000 \times 5{,}120 \approx \mathbf{0.33 \times 10^9}$</li>
+<li><strong>总计</strong>：$8.5 + 4.2 + 0.33 = \mathbf{13.0\text{B}}$ 参数。</li>
+</ul>
+</div></details>
+<p><strong>问题 2：</strong> 以全球批次 $B = 16\text{M}$ tokens 和 Adam 优化器训练（暂不考虑并行分片），bf16 参数 + fp32 优化器状态，且每层在 3 个大型 FFW 矩阵乘法后做激活检查点。参数、优化器状态与激活值分别占多少显存？</p>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><ol>
+<li>
+<p><strong>参数 + 优化器状态</strong>：</p>
+<p>\[(2 + 4 + 4) \times 13 \times 10^9 = \mathbf{130\text{ GB}}\]</p>
+</li>
+<li>
+<p><strong>激活检查点显存</strong>：</p>
+<ul>
+<li>
+<p>每层前 2 次升维矩阵乘法后的激活形状为 $[B, F]$，最后 1 次降维矩阵乘法后的激活形状为 $[B, D]$。</p>
+</li>
+<li>
+<p>在 bf16（2 字节/元素）下，全部 $L$ 层的激活检查点总显存为：</p>
+<p>\[2 \cdot L \cdot (BD + 2BF) = 2LB(D + 2F)\]</p>
+</li>
+<li>
+<p>代入 $L=40, B=16\times 10^6, D=5{,}120, F=13{,}824 \approx 2.7D$：</p>
+<p>\[2 \times 40 \times 16\times 10^6 \times 5{,}120 \times (1 + 2 \times 2.7) \approx 4.2 \times 10^{13}\text{ B} = \mathbf{42\text{ TB}}\]</p>
+</li>
+<li>
+<p>其余小激活张量的显存可忽略不计。</p>
+</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<p><strong>问题 3：</strong> 在一块 <strong>TPU v5p $16 \times 16 \times 16$</strong> 切片上，以序列长度 $32\text{k}$、总批次 $B = 3\text{M}$ tokens 训练 LLaMA-2 13B（同样为 bf16 权重 + fp32 优化器状态）：</p>
+<ol>
+<li>能否使用纯数据并行？为什么？</li>
+<li>能否在不进入通信受限的前提下使用纯 FSDP？纯 FSDP 下单卡占用多少显存（同样在 3 个 FFW 矩阵后做检查点）？</li>
+<li>能否使用混合 FSDP + TP？如果可以，最优的 $X$ 和 $Y$ 应取多少？单卡显存是多少？仅按屋顶线 FLOPs（忽略注意力），在 40% MFU 下每个训练步耗时多久？</li>
+</ol>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><p>先列出基础数字：序列批次大小 $= 3\text{M} / 32\text{k} \approx 96$；切片总芯片数 $N = 16^3 = 4{,}096$ 颗，总 HBM 容量 $= 4{,}096 \times 96\text{ GB} \approx \mathbf{393\text{ TB}}$。</p>
+<ol>
+<li>
+<p><strong>纯数据并行：不行。</strong>
+单卡需完整存放参数 + 优化器状态约 <strong>130 GB</strong>，直接超过单颗 TPU v5p 的 96 GB HBM 容量（OOM）。</p>
+</li>
+<li>
+<p><strong>纯 FSDP：显存充裕，但会通信受限（不行）。</strong></p>
+<ul>
+<li><strong>显存核算</strong>：将问题 2 的批次由 16M 替换为 3M，总激活检查点显存为 $42\text{ TB} \times (3/16) \approx 7.86\text{ TB}$，加上 $0.13\text{ TB}$ 参数与优化器状态，总计约 <strong>$8\text{ TB}$</strong>。均摊到 4,096 颗芯片上每卡仅占 <strong>$8\text{ TB} / 4096 \approx 1.95\text{ GB}$</strong>，远低于 96 GB。</li>
+<li><strong>通信核算</strong>：3 条网格轴全用于 FSDP 时，单卡保持计算受限需 $B/N > 850$，即全局最小批次为 $850 \times 4096 = \mathbf{3.48\text{M}}$ tokens $> 3\text{M}$ tokens，因此会进入通信受限区间。</li>
+</ul>
+</li>
+<li>
+<p><strong>混合 FSDP + TP：可行！</strong></p>
+<ul>
+<li>
+<p><strong>门槛验证</strong>：单卡最低批次门槛为：</p>
+<p>\[\frac{2550^2}{2F} = \frac{6{,}502{,}500}{2 \times 13{,}824} \approx \mathbf{235\text{ tokens/卡}}\]</p>
+<p>当前单卡批次为 $3\times 10^6 / 4096 \approx \mathbf{732} > 235$，完全处于计算受限区间！</p>
+</li>
+<li>
+<p><strong>最优配比</strong>（3D 网格上取 $M_X = 2, M_Y = 1$）：</p>
+<p>\[X_{\text{opt}} = \sqrt{\frac{B}{F}\frac{M_X}{M_Y}N} = \sqrt{\frac{3\times 10^6 \times 2 \times 4096}{13{,}824}} \approx 1333\]</p>
+<p>取最接近的 2 的幂次：<strong>$X = 1024$（FSDP）</strong>、<strong>$Y = 4$（TP）</strong>。</p>
+</li>
+<li>
+<p><strong>显存与单步耗时</strong>：单卡总显存与第 (2) 问相同（约 <strong>1.95 GB</strong>）。按 $6BN_{\text{params}}$ 计算单步总 FLOPs，在 40% MFU 下每步耗时：</p>
+<p>\[T_{\text{step}} = \frac{6 \times (3\times 10^6) \times (13\times 10^9)}{4096 \times 4.6\times 10^{14} \times 0.4} \approx \mathbf{300\text{ ms}}\]</p>
+</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<h3 class="next-section">第 5 部分到此结束！想看如何把整套数学工具实战落地到真实 LLaMA 3 集群训练中，请<a href="../applied-training/">点击进入第 6 部分：实战训练 LLaMA 3</a>！</h3>
+<hr>
+<h2 id="10-附录-a从矩阵求导法则机械推导反向通信"><span class="step-badge">10</span> 附录 A：从矩阵求导法则机械推导反向通信</h2>
+<p>如何不靠死记硬背，就能精确推导出任意并行策略在反向传播中需要的集合通信？只需回到单矩阵乘法 $Y = X \cdot A$ 的基本矩阵求导恒等式：</p>
+<p>\[\frac{dL}{dA} = X^T \left(\frac{dL}{dY}\right), \qquad \frac{dL}{dX} = \left(\frac{dL}{dY}\right) A^T\]</p>
+<p>将其直接套用到两步前向公式 <code>Out[B, D] = In[B, D] *_D W_in[D, F] *_F W_out[F, D]</code>（令 <code>Tmp = In * W_in</code>），即可写出反向传播的 4 个纯数学恒等式（尚未涉及任何分片）：</p>
+<div class="algorithm"><ol>
+<li>dW<sub>out</sub>[F, D] = Tmp[B, F] *<sub>B</sub> dOut[B, D]</li>
+<li>dTmp[B, F] = dOut[B, D] *<sub>D</sub> W<sub>out</sub>[F, D]</li>
+<li>dW<sub>in</sub>[D, F] = In[B, D] *<sub>B</sub> dTmp[B, F]</li>
+<li>dIn[B, D] = dTmp[B, F] *<sub>F</sub> W<sub>in</sub>[D, F]</li>
+</ol>
+</div>
+<p><strong>机械推导步骤：</strong></p>
+<ol>
+<li>把你选定的并行策略所规定的所有张量分片下标（<code>In</code>, <code>Tmp</code>, <code>W_in</code>, <code>W_out</code>, <code>Out</code>）直接填入上述 4 个公式（记住：<strong>梯度张量的目标分片与原张量完全相同</strong>，例如 <code>dOut</code> 与 <code>Out</code> 同分片、<code>dW_in</code> 与 <code>W_in</code> 同分片）。</li>
+<li>对每一行套用<a href="../sharding/">第 3 节</a>的分片矩阵乘法通信规则（收缩维单侧分片 $\to$ <code>AllGather</code>；收缩维双侧同轴分片 $\to$ 局部乘法后接 <code>ReduceScatter</code> 或 <code>AllReduce</code>），所有反向集合通信便会水到渠成地唯一确定。</li>
+</ol>
+
+      </article>
+
+      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1">Adam 需要存储参数、一阶矩累加器和二阶矩累加器。由于参数采用 bfloat16，优化器状态采用 float32，每个参数需要占用 <code>2 + 8 = 10</code> 字节。（在部分需要独立保留 fp32 主权重的混合精度框架中，总开销会升至 12–16 字节/参数，但量级规律完全一致。）</li><li id="fn-2">本章暂不展开面向 MoE 模型的专家并行（Expert Parallelism，它会大幅扩展设计空间），而是聚焦稠密 Transformer 这一核心基础情形。同时假设单卡批次足够大，使片内 HBM 到 MXU 的搬运能完全与计算重叠。</li><li id="fn-3">该估算尚未计入激活检查点显存，仅代表批次大小为 1 token 时的理论绝对上限。</li><li id="fn-4">假设并行切分位于 ICI 域内，对应网络带宽为双向带宽 $W_{\text{ici}}$。</li><li id="fn-5">严格来说，FSDP 前向新增了纯 DP 没有的通信，总通信量从纯 DP 的 $8DF$ 变为前向 $4DF$ + 反向 $8DF$ = $12DF$；但由于前向与反向的计算量也分别是 $4BDF/X$ 和 $8BDF/X$，两个阶段的计算通信比完全一致，因此整体的通信屋顶线阈值保持不变。</li></ol></section>
+      <section class="endnotes-section" id="references"><h2>参考文献（References）</h2><ol><li id="ref-zero">Rajbhandari, Samyam and Rasley, Jeff and Ruwase, Olatunji and He, Yuxiong. (2019). <strong>ZeRO: Memory optimizations toward training Trillion parameter models</strong>. arXiv [cs.LG]</li><li id="ref-megatron">Shoeybi, Mohammad and Patwary, Mostofa and Puri, Raul and LeGresley, Patrick and Casper, Jared and Catanzaro, Bryan. (2019). <strong>Megatron-LM: Training multi-billion parameter language models using model parallelism</strong>. arXiv [cs.CL]</li><li id="ref-DeepSeek3">DeepSeek-AI and Liu, Aixin and Feng, Bei and Xue, Bing and Wang, Bingxuan and Wu, Bochao and Lu, Chengda and Zhao, Chenggang and Deng, Chengqi and Zhang, Chenyu and Ruan, Chong and Dai, Damai and Guo, Daya and Yang, Dejian and Chen, Deli and Ji, Dongjie and Li, Erhang and Lin, Fangyun and Dai, Fucong and Luo, Fuli and Hao, Guangbo and Chen, Guanting and Li, Guowei and Zhang, H and Bao, Han and Xu, Hanwei and Wang, Haocheng and Zhang, Haowei and Ding, Honghui and Xin, Huajian and Gao, Huazuo and Li, Hui and Qu, Hui and Cai, J L and Liang, Jian and Guo, Jianzhong and Ni, Jiaqi and Li, Jiashi and Wang, Jiawei and Chen, Jin and Chen, Jingchang and Yuan, Jingyang and Qiu, Junjie and Li, Junlong and Song, Junxiao and Dong, Kai and Hu, Kai and Gao, Kaige and Guan, Kang and Huang, Kexin and Yu, Kuai and Wang, Lean and Zhang, Lecong and Xu, Lei and Xia, Leyi and Zhao, Liang and Wang, Litong and Zhang, Liyue and Li, Meng and Wang, Miaojun and Zhang, Mingchuan and Zhang, Minghua and Tang, Minghui and Li, Mingming and Tian, Ning and Huang, Panpan and Wang, Peiyi and Zhang, Peng and Wang, Qiancheng and Zhu, Qihao and Chen, Qinyu and Du, Qiushi and Chen, R J and Jin, R L and Ge, Ruiqi and Zhang, Ruisong and Pan, Ruizhe and Wang, Runji and Xu, Runxin and Zhang, Ruoyu and Chen, Ruyi and Li, S S and Lu, Shanghao and Zhou, Shangyan and Chen, Shanhuang and Wu, Shaoqing and Ye, Shengfeng and Ye, Shengfeng and Ma, Shirong and Wang, Shiyu and Zhou, Shuang and Yu, Shuiping and Zhou, Shunfeng and Pan, Shuting and Wang, T and Yun, Tao and Pei, Tian and Sun, Tianyu and Xiao, W L and Zeng, Wangding and Zhao, Wanjia and An, Wei and Liu, Wen and Liang, Wenfeng and Gao, Wenjun and Yu, Wenqin and Zhang, Wentao and Li, X Q and Jin, Xiangyue and Wang, Xianzu and Bi, Xiao and Liu, Xiaodong and Wang, Xiaohan and Shen, Xiaojin and Chen, Xiaokang and Zhang, Xiaokang and Chen, Xiaosha and Nie, Xiaotao and Sun, Xiaowen and Wang, Xiaoxiang and Cheng, Xin and Liu, Xin and Xie, Xin and Liu, Xingchao and Yu, Xingkai and Song, Xinnan and Shan, Xinxia and Zhou, Xinyi and Yang, Xinyu and Li, Xinyuan and Su, Xuecheng and Lin, Xuheng and Li, Y K and Wang, Y Q and Wei, Y X and Zhu, Y X and Zhang, Yang and Xu, Yanhong and Xu, Yanhong and Huang, Yanping and Li, Yao and Zhao, Yao and Sun, Yaofeng and Li, Yaohui and Wang, Yaohui and Yu, Yi and Zheng, Yi and Zhang, Yichao and Shi, Yifan and Xiong, Yiliang and He, Ying and Tang, Ying and Piao, Yishi and Wang, Yisong and Tan, Yixuan and Ma, Yiyang and Liu, Yiyuan and Guo, Yongqiang and Wu, Yu and Ou, Yuan and Zhu, Yuchen and Wang, Yuduan and Gong, Yue and Zou, Yuheng and He, Yujia and Zha, Yukun and Xiong, Yunfan and Ma, Yunxian and Yan, Yuting and Luo, Yuxiang and You, Yuxiang and Liu, Yuxuan and Zhou, Yuyang and Wu, Z F and Ren, Z Z and Ren, Zehui and Sha, Zhangli and Fu, Zhe and Xu, Zhean and Huang, Zhen and Zhang, Zhen and Xie, Zhenda and Zhang, Zhengyan and Hao, Zhewen and Gou, Zhibin and Ma, Zhicheng and Yan, Zhigang and Shao, Zhihong and Xu, Zhipeng and Wu, Zhiyu and Zhang, Zhongyu and Li, Zhuoshu and Gu, Zihui and Zhu, Zijia and Liu, Zijun and Li, Zilin and Xie, Ziwei and Song, Ziyang and Gao, Ziyi and Pan, Zizheng. (2024). <strong>DeepSeek-V3 Technical Report</strong>. arXiv [cs.CL]</li></ol></section>
+      
+    <nav class="chapter-pager" aria-label="章节导航">
+      <a class="pager-card prev" href="../transformers/"><span class="pager-dir">← 上一章 (Part 4)</span><span class="pager-title">Transformer 数学</span></a>
+      <a class="pager-card next" href="../applied-training/"><span class="pager-dir">下一章 (Part 6) →</span><span class="pager-title">实战：训练 LLaMA 3</span></a>
+    </nav>
+  
+    </main>
+
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#01-强扩展的本质与-transformer-简化建模">01 强扩展的本质与 Transformer 简化建模</a></li><li class="toc-h2"><a href="#02-纯数据并行pure-dp与上下文并行">02 纯数据并行（Pure DP）与上下文并行</a></li><li class="toc-h3"><a href="#纯-dp-的通信瓶颈推导">纯 DP 的通信瓶颈推导</a></li><li class="toc-h2"><a href="#03-全分片数据并行fsdp-zero-1-2-3">03 全分片数据并行（FSDP / ZeRO-1, 2, 3）</a></li><li class="toc-h3"><a href="#fsdp-的通信瓶颈推导为什么几乎免费">FSDP 的通信瓶颈推导：为什么“几乎免费”？</a></li><li class="toc-h2"><a href="#04-张量并行tensor-parallelism-megatron-lm">04 张量并行（Tensor Parallelism / Megatron-LM）</a></li><li class="toc-h3"><a href="#张量并行的通信上限推导">张量并行的通信上限推导</a></li><li class="toc-h2"><a href="#05-混合-fsdp-tp-与最优切分公式-xtextopt">05 混合 FSDP + TP 与最优切分公式 $X_{\text{opt}}$</a></li><li class="toc-h3"><a href="#完整代数推导最优配比-xtextopt-与最低单卡批次">完整代数推导：最优配比 $X_{\text{opt}}$ 与最低单卡批次</a></li><li class="toc-h2"><a href="#06-流水线并行pipeline-parallelism1f1b交错与-dualpipe">06 流水线并行（Pipeline Parallelism：1F1B、交错与 DualPipe）</a></li><li class="toc-h3"><a href="#流水线气泡pipeline-bubble与三大调度演进">流水线气泡（Pipeline Bubble）与三大调度演进</a></li><li class="toc-h2"><a href="#07-跨-pod-扩展跨越数据中心网络dcn">07 跨 Pod 扩展：跨越数据中心网络（DCN）</a></li><li class="toc-h2"><a href="#08-核心速查表tpu-训练并行策略总览">08 核心速查表：TPU 训练并行策略总览</a></li><li class="toc-h2"><a href="#09-实战演练llama-2-13b-综合计算题">09 实战演练：LLaMA-2 13B 综合计算题</a></li><li class="toc-h2"><a href="#10-附录-a从矩阵求导法则机械推导反向通信">10 附录 A：从矩阵求导法则机械推导反向通信</a></li></ul></aside>
+  </div>
+
+  <div class="lightbox" id="imgLightbox" hidden>
+    <img id="lightboxImg" src="" alt="" />
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+  <script src="../../assets/guide-widgets.js"></script>
+</body>
+</html>

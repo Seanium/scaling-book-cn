@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>用 JAX 编程 TPU（Programming TPUs in JAX） · 交互精学版 · 如何扩展你的模型</title>
+  <meta name="description" content="Mesh、NamedSharding、jit 与 shard_map 实战" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['$', '$'], ['\\(', '\\)']],
+        displayMath: [['$$', '$$'], ['\\[', '\\]']],
+        processEscapes: true,
+        tags: 'ams'
+      },
+      options: {
+        skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+      }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">如何扩展你的模型<span>✨ 交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">✨ 交互精学版</a>
+        <a href="../../jax-stuff/" class="">📖 完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://jax-ml.github.io/scaling-book/jax-stuff/" target="_blank" rel="noopener">原文 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/scaling-book-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看本项目 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航">
+      <div class="sidebar-group-title">概览与基础</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link" href="../roofline/"><span class="nav-part">P1</span><span>屋顶线 Roofline</span></a>
+<a class="nav-link" href="../tpus/"><span class="nav-part">P2</span><span>理解 TPU 架构</span></a>
+<a class="nav-link" href="../sharding/"><span class="nav-part">P3</span><span>分片矩阵乘法</span></a>
+<div class="sidebar-group-title">训练与扩展</div>
+<a class="nav-link" href="../transformers/"><span class="nav-part">P4</span><span>Transformer 数学</span></a>
+<a class="nav-link" href="../training/"><span class="nav-part">P5</span><span>训练并行化策略</span></a>
+<a class="nav-link" href="../applied-training/"><span class="nav-part">P6</span><span>实战：训练 LLaMA 3</span></a>
+<div class="sidebar-group-title">推理与实战</div>
+<a class="nav-link" href="../inference/"><span class="nav-part">P7</span><span>Transformer 推理</span></a>
+<a class="nav-link" href="../applied-inference/"><span class="nav-part">P8</span><span>实战：部署 LLaMA 3</span></a>
+<div class="sidebar-group-title">工程与延伸</div>
+<a class="nav-link" href="../profiling/"><span class="nav-part">P9</span><span>性能剖析 Profiling</span></a>
+<a class="nav-link active" href="../jax-stuff/"><span class="nav-part">P10</span><span>用 JAX 编程 TPU</span></a>
+<a class="nav-link" href="../conclusion/"><span class="nav-part">P11</span><span>总结与延伸阅读</span></a>
+<a class="nav-link" href="../gpus/"><span class="nav-part">P12</span><span>理解 GPU 架构</span></a>
+    </aside>
+
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 10 · 交互精学版 · Visual Guide</div>
+        <h1 class="chapter-title">用 JAX 编程 TPU（Programming TPUs in JAX）</h1>
+        <p class="chapter-subtitle">Mesh、NamedSharding、jit 与 shard_map 实战</p>
+        <div class="chapter-meta">
+          <span>原著：Google DeepMind（Austin et al., 2025）</span>
+          <span>·</span>
+          <a href="../../jax-stuff/">切换至本章完整逐字译文版 →</a>
+          <span>·</span>
+          <a href="https://jax-ml.github.io/scaling-book/jax-stuff/" target="_blank" rel="noopener">英文原版 ↗</a>
+        </div>
+      </header>
+
+      <article class="prose">
+        <div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">① 全局数组与 SPMD 心智模型</div>
+    <p>把集群抽象为逻辑多维 <code>Mesh</code>，通过 <code>NamedSharding</code> 与 <code>PartitionSpec</code> 把跨卡张量当作单张全局数组来编程。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">② Auto vs Explicit 分片推导</div>
+    <p><strong>Auto</strong> 把通信决策交给 XLA Shardy；<strong>Explicit</strong> 把分片写入 JAX 类型系统（<code>jax.typeof</code>），出现歧义立即在追踪期报错。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">③ <code>shard_map</code> 局部视角掌控</div>
+    <p>下沉到单设备局部视角，亲手编排 <code>ppermute</code>、<code>all_gather</code>、<code>psum</code> 与 <code>all_to_all</code>，实现极致通信-计算重叠。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">④ 实战压榨：311 μs → 244 μs</div>
+    <p>手写集合矩阵乘法（Collective Matmul），把阻塞式 AllGather 隐藏在环状计算流水中，逼近 224 μs 无分片基线。</p>
+  </div>
+</div>
+<p>前面各章从屋顶线、TPU 拓扑与集合通信原语出发，建立了大模型扩展的定量模型。本章将所有理论直接落到 <strong>JAX 工程代码</strong> 上（核心脉络参考 <a href="https://jax.readthedocs.io/en/latest/jep/14273-shard-map.html">JAX <code>shard_map</code> JEP</a>），所有示例均可在 <a href="https://colab.sandbox.google.com/">Google Colab</a>、Kaggle TPU 或 8 核虚拟 CPU 网格上直接运行。</p>
+<h2 id="01-jax-并行编程全景三大范式与-spmd-心智模型"><span class="step-badge">01</span> JAX 并行编程全景：三大范式与 SPMD 心智模型</h2>
+<p>在多设备编程（multi-device programming）领域，JAX 并没有把工程师锁死在单一抽象层级上，而是沿“自动化程度 vs 控制粒度”的谱系提供了三种正交范式：</p>
+<ol>
+<li><strong>Auto（交给编译器接管，Compiler, take the wheel!）</strong>：调用搭配 <code>Auto</code> 网格轴的 <code>jax.jit</code>，只传入分片后的输入张量。底层由 OpenXLA 的 <a href="https://openxla.org/shardy">Shardy</a> 分片传播器自动推导所有中间张量布局，并在必要处自动插入 <code>AllGather</code>、<code>ReduceScatter</code>、<code>AllReduce</code> 等集合通信原语。</li>
+<li><strong>Explicit（交给 JAX 类型系统接管，JAX, take the wheel!）</strong>：调用搭配 <code>Explicit</code> 网格轴的 <code>jax.jit</code>。依然保持单设备全局写法，但分片传播上移到 <strong>JAX 追踪期（trace-time）</strong> 成为静态类型的一部分；凡是存在多种合法通信解法的歧义算子，JAX 直接报错，强制工程师显式消解歧义。</li>
+<li><strong>Manual（显式局部视角，<code>shard_map</code>）</strong>：放弃全局视角，进入单设备局部视角（per-device local view）。每张卡只看到自己的局部切片，所有跨卡通信必须通过 <code>jax.lax.all_gather</code>、<code>jax.lax.psum</code>、<code>jax.lax.ppermute</code> 等原语显式写出，彻底杜绝编译器“自作主张”的通信开销。</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">模式（Mode）</th>
+<th style="text-align:center">编程视角（View）</th>
+<th style="text-align:center">显式分片（Explicit Sharding）</th>
+<th style="text-align:center">显式集合通信（Explicit Collectives）</th>
+<th style="text-align:left">核心 API</th>
+<th style="text-align:left">典型定位</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>Auto（自动）</strong></td>
+<td style="text-align:center">全局（Global）</td>
+<td style="text-align:center">❌（XLA Shardy 推导）</td>
+<td style="text-align:center">❌（编译器自动插入）</td>
+<td style="text-align:left"><code>jax.jit</code> + <code>AxisType.Auto</code></td>
+<td style="text-align:left">快速原型、常规 DP / FSDP / TP 组合</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>Explicit（显式）</strong></td>
+<td style="text-align:center">全局（Global）</td>
+<td style="text-align:center">✅（JAX 静态类型检查）</td>
+<td style="text-align:center">❌（根据输出类型确定性降级）</td>
+<td style="text-align:left"><code>jax.jit</code> + <code>AxisType.Explicit</code></td>
+<td style="text-align:left">生产级模型代码、零静默性能退化</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>Manual（手动）</strong></td>
+<td style="text-align:center">单设备局部（Per-device）</td>
+<td style="text-align:center">✅（<code>in_specs</code> / <code>out_specs</code>）</td>
+<td style="text-align:center">✅（手写 <code>lax.p*</code> 原语）</td>
+<td style="text-align:left"><code>jax.shard_map</code></td>
+<td style="text-align:left">Collective Matmul、Ring Attention、分布式 MoE</td>
+</tr>
+</tbody>
+</table></div>
+<div class="interactive-widget" data-widget="jax-modes-compare"></div>
+<h3 id="工程视角对比jax-全局-spmd-vs-pytorch-ddp-fsdp-dtensor">工程视角对比：JAX 全局 SPMD vs PyTorch DDP / FSDP / DTensor</h3>
+<p>许多从 PyTorch 转向 JAX/TPU 的工程师，初学时最容易卡在“代码里既没有 <code>rank</code> 分支，也没有 <code>torch.distributed.all_reduce</code>，分布式究竟是在哪里发生的？”。二者的底层心智模型有本质差异：</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>PyTorch 传统多进程模型（DDP / FSDP / Megatron）</h4>
+<ul>
+<li><strong>默认视角</strong>：进程局部（Per-rank local view）。每个进程看到的是本地 <code>Tensor</code> 分片，通信依赖显式 <code>ProcessGroup</code> 与 <code>dist.all_reduce</code> / Hook 回调。</li>
+<li><strong>并行切换成本</strong>：把模型从 FSDP 改为 2D（FSDP + TP）往往需要侵入式修改线性层实现（如 <code>ColumnParallelLinear</code> / <code>RowParallelLinear</code>）并维护多组通信子组。</li>
+<li><strong>趋同演进</strong>：PyTorch 近年引入的 <code>DTensor</code> + <code>DeviceMesh</code> 正在向全局分片语义靠拢，但在算子级全图融合与通信自动推导上仍弱于 XLA 整图编译栈。</li>
+</ul>
+</div>
+<div class="compare-card"><h4>JAX 全局数组模型（GSPMD / Shardy / <code>shard_map</code>）</h4>
+<ul>
+<li><strong>默认视角</strong>：全局单一数组（Global-array SPMD）。逻辑张量形状与集群规模解耦；硬件拓扑被抽象为带命名的逻辑 <code>Mesh</code>。</li>
+<li><strong>并行切换成本</strong>：模型前向代码保持纯单卡数学形式；从纯数据并行切换到 FSDP + TP，本质上只是修改参数与激活的 <code>PartitionSpec</code> 元数据。</li>
+<li><strong>逃生舱机制</strong>：当整图编译器（Auto/Explicit）无法调度出最优 Overlap 时，只需对热点子模块（如单个 Matmul 或 MoE 路由层）局部套用 <code>shard_map</code>，其余 95% 代码仍保留全局视角。</li>
+</ul>
+</div>
+</div>
+<div class="intuition-box">
+<div class="box-label">生产选型决策准则：什么时候停留在 Auto，什么时候切 Explicit / shard_map？</div>
+<ul>
+<li><strong>停留在 Auto</strong>：探索模型架构、常规 Transformer 训练/推理基线阶段；先看 <a href="../profiling/">第 9 部分 XProf 剖析</a>，只有确认编译器确实引入了异常通信才向下深挖。</li>
+<li><strong>切换到 Explicit</strong>：进入稳定训练或团队多人协作阶段。用类型系统在编译/追踪期拦截意外的 Reshard 或歧义规约，避免“某次 PR 改了一个 <code>reshape</code> 导致隐式 <code>AllGather</code> 吞掉 40% 吞吐”。</li>
+<li><strong>下沉到 Manual（<code>shard_map</code>）</strong>：满足以下任一条件时——① 需要表达<strong>非均匀/局部依赖操作</strong>（如单卡内局部切片或自定义 MoE 路由）；② 需要打破 XLA 默认串行通信，手写 <strong>计算-通信重叠（Overlap）</strong> 算子（如 Collective Matmul、双向环状归约、Ring Attention）。</li>
+</ul>
+</div>
+<hr>
+<h2 id="auto-sharding-mode"><span class="step-badge">02</span> 自动分片模式（Auto Sharding）与 Mesh 核心原语</h2>
+<p>在 JAX 中，<code>jax.jit</code> 承担双重职责：</p>
+<ol>
+<li><strong>即时编译（JIT Compilation）</strong>：将 Python 函数追踪并编译为底层 XLA HLO → LLO 机器码，消除 Python 解释器开销并完成算子融合。</li>
+<li><strong>自动并行化（Auto SPMD Lowering）</strong>：一旦输入张量携带分片元数据，或显式指定了 <code>in_shardings</code> / <code>out_shardings</code>，XLA Shardy 会自动将整张计算图切分到多台设备上，并插入必需的集合通信。</li>
+</ol>
+<p>在写第一行并行代码前，必须精准掌握 JAX 分片系统的三个基石对象：</p>
+<ul>
+<li><strong><code>Mesh</code>（逻辑设备网格）</strong>：通过 <code>jax.make_mesh(axis_sizes, axis_names, axis_types)</code> 把扁平设备列表组织成带命名轴的多维阵列（例如 4×2 的 <code>('X', 'Y')</code> 网格），并指定每个轴的分片模式（<code>Auto</code> 或 <code>Explicit</code>）。调用 <code>jax.set_mesh(mesh)</code> 可将其设为全局默认网格。</li>
+<li><strong><code>PartitionSpec</code>（简称 <code>jax.P</code>）</strong>：描述张量每个逻辑维度沿哪条（或哪几条）网格轴切分；<code>None</code> 表示该维度在对应轴上不切分（即跨设备复制，replicated）。</li>
+<li><strong><code>NamedSharding(mesh, P(...))</code></strong>：将逻辑切分规则 <code>PartitionSpec</code> 绑定到具体物理 <code>Mesh</code>，唯一确定每个设备持有的物理切片。</li>
+</ul>
+<div class="interactive-widget" data-widget="jax-sharding"></div>
+<h3 id="实战示例用-jaxjit-实现-2d-混合分片矩阵乘">实战示例：用 <code>jax.jit</code> 实现 2D 混合分片矩阵乘</h3>
+<p>下面这段完整代码可以在普通 CPU 上直接运行（通过 <code>jax_num_cpu_devices=8</code> 虚拟出 8 台设备），构造一个 4×2 的 <code>('X', 'Y')</code> 网格并执行分片矩阵乘法：</p>
+<pre><code class="hljs language-py"><span class="hljs-keyword">import</span> jax
+<span class="hljs-keyword">import</span> jax.numpy <span class="hljs-keyword">as</span> jnp
+
+Auto = jax.sharding.AxisType.Auto
+
+<span class="hljs-comment"># 创建 8 个虚拟 CPU 设备，这样即使没有 TPU 也能在 CPU 上运行本示例。</span>
+jax.config.update(<span class="hljs-string">&quot;jax_num_cpu_devices&quot;</span>, <span class="hljs-number">8</span>)
+
+<span class="hljs-comment"># 创建一个 2D 的 4x2 设备网格（mesh），轴名称为 X 和 Y，并设为 JAX 默认网格。</span>
+<span class="hljs-comment"># 我们显式告知 JAX：沿这些轴的分片推导交给 XLA 编译器自动完成。</span>
+mesh = jax.make_mesh(axis_sizes=(<span class="hljs-number">4</span>, <span class="hljs-number">2</span>), axis_names=(<span class="hljs-string">&#x27;X&#x27;</span>, <span class="hljs-string">&#x27;Y&#x27;</span>), axis_types=(Auto, Auto))
+jax.set_mesh(mesh)
+
+<span class="hljs-comment"># 创建权重矩阵 W 与输入激活 In，并将它们分片到各个设备上。</span>
+In = jnp.zeros((<span class="hljs-number">8</span>, <span class="hljs-number">2048</span>), dtype=jnp.bfloat16, device=jax.NamedSharding(mesh, jax.P(<span class="hljs-string">&#x27;X&#x27;</span>, <span class="hljs-string">&#x27;Y&#x27;</span>)))
+W = jnp.zeros((<span class="hljs-number">2048</span>, <span class="hljs-number">8192</span>), dtype=jnp.bfloat16, device=jax.NamedSharding(mesh, jax.P(<span class="hljs-string">&#x27;Y&#x27;</span>, <span class="hljs-literal">None</span>)))
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_square</span>(<span class="hljs-params">In, W</span>):
+  <span class="hljs-keyword">return</span> jnp.einsum(<span class="hljs-string">&#x27;bd,df-&gt;bf&#x27;</span>, jnp.square(In), W)
+
+<span class="hljs-comment"># 在这里显式编译这个分片矩阵乘法函数。编译器会自动插入所有</span>
+<span class="hljs-comment"># 必要的通信操作（例如在矩阵乘法之后插入一次 AllReduce）。</span>
+jit_matmul = jax.jit(matmul_square, out_shardings=jax.P(<span class="hljs-string">&#x27;X&#x27;</span>, <span class="hljs-literal">None</span>)).lower(In, W).<span class="hljs-built_in">compile</span>()
+
+out = jit_matmul(In, W)
+</code></pre>
+<p><strong>硬件层面到底发生了什么？</strong></p>
+<ol>
+<li><strong>输入布局</strong>：首先在多台设备上构造了分布式张量 <code>In</code> 和 <code>W</code><button type="button" class="fn-ref" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 请注意我们创建它们的方式：在数组创建函数中传入 <code>device</code> 参数只是创建特定分片数组的方法之一。另一种方法是先正常用 <code>jnp.array(....)</code> 创建数组，再调用类似 <code>jax.device_put(..., jax.P('X', 'Y'))</code> 的接口。还有一种方式是写一个专门生成所需数组的函数，然后配合你期望的 <code>out_shardings</code> 对该函数做 <code>jit</code> 编译。</span>。用<a href="../sharding/">第 3 部分分片记号</a>表示，权重 $W[D_Y, F]$ 沿收缩维 $D$ 做 2 路分片，激活 $\text{In}[B_X, D_Y]$ 沿 batch 维切 4 路、收缩维切 2 路（共 8 路，即数据并行 + 张量并行混合）。</li>
+<li><strong>局部计算与自动通信</strong>：单设备下 <code>matmul_square</code> 只需逐元素平方再乘矩阵；但在分布式下，由于要求输出为 <code>P('X', None)</code>（沿 $B$ 分片、沿 $F$ 复制），收缩维 $D$ 被切分后每张卡只得到部分和 $\{U_Y\}$，因此 XLA 必须在末尾自动补上一次沿 $Y$ 轴的 <code>AllReduce</code>。</li>
+</ol>
+<div class="formula-card">
+<div class="box-label">底层执行的两步分片语义（SPMD Lowering）</div>
+<ol>
+<li>
+<p><strong>本地分片矩阵乘（产生未归约部分和）</strong>：</p>
+<p>\[\text{Out}[B_X, F]\,\{U_Y\} = \text{In}[B_X, D_Y] \times_D W[D_Y, F]\]</p>
+</li>
+<li>
+<p><strong>沿 $Y$ 轴跨设备归约</strong>：</p>
+<p>\[\text{Out}[B_X, F] = \mathbf{AllReduce}_Y\!\left(\text{Out}[B_X, F]\,\{U_Y\}\right)\]</p>
+</li>
+</ol>
+</div>
+<p>调用 <code>jit_matmul.as_text()</code> 打印编译后的底层 HLO，可以看到 XLA 精确生成了上述两步（大幅精简后）：</p>
+<pre><code class="hljs language-py"><span class="hljs-comment"># 这个 fusion 算子就是对分片后的输入与权重矩阵执行的实际矩阵乘法</span>
+%fusion = bf16[<span class="hljs-number">2</span>,<span class="hljs-number">8192</span>]{<span class="hljs-number">1</span>,<span class="hljs-number">0</span>:T(<span class="hljs-number">4</span>,<span class="hljs-number">128</span>)(<span class="hljs-number">2</span>,<span class="hljs-number">1</span>)S(<span class="hljs-number">1</span>)} fusion(bf16[<span class="hljs-number">2</span>,<span class="hljs-number">1024</span>]{<span class="hljs-number">1</span>,<span class="hljs-number">0</span>:T(<span class="hljs-number">4</span>,<span class="hljs-number">128</span>)(<span class="hljs-number">2</span>,<span class="hljs-number">1</span>)} %param, bf16[<span class="hljs-number">8192</span>,<span class="hljs-number">1024</span>]{<span class="hljs-number">1</span>,<span class="hljs-number">0</span>:T(<span class="hljs-number">8</span>,<span class="hljs-number">128</span>)(<span class="hljs-number">2</span>,<span class="hljs-number">1</span>)S(<span class="hljs-number">1</span>)} %copy-done)
+
+<span class="hljs-comment"># 跨设备规约部分和（partially summed）结果</span>
+ROOT %AllReduce = bf16[<span class="hljs-number">2</span>,<span class="hljs-number">8192</span>]{<span class="hljs-number">1</span>,<span class="hljs-number">0</span>:T(<span class="hljs-number">4</span>,<span class="hljs-number">128</span>)(<span class="hljs-number">2</span>,<span class="hljs-number">1</span>)} AllReduce(bf16[<span class="hljs-number">2</span>,<span class="hljs-number">8192</span>]{<span class="hljs-number">1</span>,<span class="hljs-number">0</span>:T(<span class="hljs-number">4</span>,<span class="hljs-number">128</span>)(<span class="hljs-number">2</span>,<span class="hljs-number">1</span>)S(<span class="hljs-number">1</span>)} %fusion)
+</code></pre>
+<p>留意 HLO 中的单设备局部张量形状：<code>bf16[2, 1024]</code> 正是全局形状 <code>[8, 2048]</code> 按 <code>X=4, Y=2</code> 切分后的物理局部尺寸（$8/4 = 2$，$2048/2 = 1024$），紧接着 <code>ROOT %AllReduce</code> 沿 <code>Y</code> 轴汇总部分和。</p>
+<h3 id="auto-模式的工程痛点挠编译器痒痒compiler-tickling">Auto 模式的工程痛点：“挠编译器痒痒（Compiler Tickling）”</h3>
+<p><a href="https://openxla.org/shardy">Shardy</a> 和 <code>jit</code> 在绝大多数标准场景下像魔法一样好用，但自动推导并不保证全局最优。在真实生产排障中，经常会出现打开 XProf 剖析图后大吃一惊：一个意料之外的巨型 <code>AllGather</code> 吞掉了 80% 的步时间。</p>
+<p>此时，Auto 模式下的补救手段是用 <code>jax.lax.with_sharding_constraint</code> 为中间激活显式加锚点，强行引导编译器按指定布局传播（下例示范强行要求中间激活 <code>hidden</code> 沿 <code>Y</code> 维分片，虽然此处未必是性能最优解）：</p>
+<pre><code class="hljs language-py"><span class="hljs-keyword">import</span> jax
+<span class="hljs-keyword">import</span> jax.numpy <span class="hljs-keyword">as</span> jnp
+
+Auto = jax.sharding.AxisType.Auto
+
+mesh = jax.make_mesh((<span class="hljs-number">4</span>, <span class="hljs-number">2</span>), (<span class="hljs-string">&#x27;X&#x27;</span>, <span class="hljs-string">&#x27;Y&#x27;</span>), (Auto, Auto))
+jax.set_mesh(mesh)
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul</span>(<span class="hljs-params">x, W_in, W_out</span>):
+  hidden = jnp.einsum(<span class="hljs-string">&#x27;bd,df-&gt;bf&#x27;</span>, x, W_in)
+  hidden = jax.lax.with_sharding_constraint(hidden, jax.P(<span class="hljs-string">&#x27;X&#x27;</span>, <span class="hljs-string">&#x27;Y&#x27;</span>))
+  <span class="hljs-keyword">return</span> jnp.einsum(<span class="hljs-string">&#x27;bf,df-&gt;bd&#x27;</span>, hidden, W_out)
+</code></pre>
+<p class="takeaway"><strong>Auto 模式的边界：</strong>在自动分片世界里，约 60% 的并行调优工作都在反复插入 <code>with_sharding_constraint</code> 来“安抚编译器”。然而，即使你给每个中间张量都加上约束，在真正跑编译并看 HLO/XProf 之前，依然无法从语言层面确定通信是否符合预期——这正是 <strong>Explicit Sharding</strong> 诞生的根本动因。</p>
+<hr>
+<h2 id="explicit-sharding-mode"><span class="step-badge">03</span> 显式分片模式（Explicit Sharding / Sharding-in-Types）</h2>
+<div class="intuition-box">
+<div class="box-label">核心直觉：把分片提升为静态类型系统的一等公民</div>
+<p>在 <strong>Explicit Sharding（类型中的分片，Sharding-in-Types）</strong> 模式下，你依然像写单卡代码一样操作全局张量，但分片传播规则从 XLA 编译器上移到了 <strong>JAX 层级</strong>：</p>
+<ul>
+<li>每个 JAX 原语都有确定的分片推导规则；</li>
+<li>任何中间张量的分片都可以直接在追踪期用 <code>jax.typeof(x)</code> 打印验证（形如 <code>float32[8@X, 2@Y]</code>）；</li>
+<li>一旦某个算子的输出分片存在<strong>多种合理解释（即通信歧义）</strong>，JAX 会在追踪期直接抛出异常，拒绝替你静默猜测。</li>
+</ul>
+</div>
+<p>先看一个无歧义的逐元素算子示例（在 2×2 TPU v5e 网格上，逐元素乘 2 唯一合理的结果就是保持输入分片不变）：</p>
+<pre><code class="hljs language-py"><span class="hljs-keyword">import</span> jax
+<span class="hljs-keyword">import</span> jax.numpy <span class="hljs-keyword">as</span> jnp
+<span class="hljs-keyword">import</span> numpy <span class="hljs-keyword">as</span> np
+
+Explicit = jax.sharding.AxisType.Explicit
+
+<span class="hljs-comment"># 运行在 2x2 的 TPU v5e 网格上，为硬件的两个物理轴赋予名称。</span>
+mesh = jax.make_mesh(axis_sizes=(<span class="hljs-number">2</span>, <span class="hljs-number">2</span>), axis_names=(<span class="hljs-string">&#x27;X&#x27;</span>, <span class="hljs-string">&#x27;Y&#x27;</span>), axis_types=(Explicit, Explicit))
+
+<span class="hljs-comment"># 告知 JAX 所有操作都默认使用该网格，此后只需指定 PartitionSpec（即 P）即可。</span>
+jax.set_mesh(mesh)
+
+x = jax.device_put(np.arange(<span class="hljs-number">16</span>, dtype=np.float32).reshape(<span class="hljs-number">8</span>, <span class="hljs-number">2</span>), jax.P(<span class="hljs-string">&#x27;X&#x27;</span>, <span class="hljs-string">&#x27;Y&#x27;</span>))
+
+<span class="hljs-meta">@jax.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">f</span>(<span class="hljs-params">x</span>):
+  <span class="hljs-built_in">print</span>(jax.typeof(x))  <span class="hljs-comment"># float32[8@X,2@Y]</span>
+  out = x * <span class="hljs-number">2</span>
+  <span class="hljs-built_in">print</span>(jax.typeof(out))  <span class="hljs-comment"># float32[8@X,2@Y]</span>
+  <span class="hljs-keyword">return</span> out
+
+f(x)
+</code></pre>
+<h3 id="当分片产生通信歧义时编译期硬拦截">当分片产生通信歧义时：编译期硬拦截</h3>
+<p>现在把第 02 节的 <code>matmul_square</code> 迁移到 Explicit 模式——输入 $\text{In}$ 为 <code>bfloat16[8@X, 2048@Y]</code>，权重 $W$ 为 <code>bfloat16[2048@Y, 8192]</code>，直接执行 <code>jnp.einsum</code>：</p>
+<pre><code class="hljs language-py"><span class="hljs-comment"># 创建权重矩阵 W 与输入激活 In，并将它们分片到各个设备上。</span>
+In = jnp.zeros((<span class="hljs-number">8</span>, <span class="hljs-number">2048</span>), dtype=jnp.bfloat16, out_sharding=jax.P(<span class="hljs-string">&#x27;X&#x27;</span>, <span class="hljs-string">&#x27;Y&#x27;</span>))
+W = jnp.zeros((<span class="hljs-number">2048</span>, <span class="hljs-number">8192</span>), dtype=jnp.bfloat16, out_sharding=jax.P(<span class="hljs-string">&#x27;Y&#x27;</span>, <span class="hljs-literal">None</span>))
+
+<span class="hljs-meta">@jax.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_square</span>(<span class="hljs-params">In, W</span>):
+  <span class="hljs-built_in">print</span>(jax.typeof(In))  <span class="hljs-comment"># bfloat16[8@X, 2048@Y]</span>
+  <span class="hljs-built_in">print</span>(jax.typeof(W))  <span class="hljs-comment"># bfloat16[2048@Y, 8192]</span>
+  <span class="hljs-keyword">return</span> jnp.einsum(<span class="hljs-string">&#x27;bd,df-&gt;bf&#x27;</span>, jnp.square(In), W)
+
+matmul_square(In, W)  <span class="hljs-comment"># 这里会报错</span>
+</code></pre>
+<p>JAX 会在追踪期立即拦截并给出精确的诊断信息：</p>
+<pre><code class="hljs">Contracting dimensions are sharded and it is ambiguous how the output should be sharded.
+Please specify the output sharding via the `out_sharding` parameter.
+Got lhs_contracting_spec=('Y',) and rhs_contracting_spec=('Y',)
+</code></pre>
+<p>为什么这里存在歧义？因为收缩维 $D$ 沿 <code>Y</code> 轴分片后，数学上存在两种等价但通信代价完全不同的输出布局（详见<a href="../sharding/">第 3 部分集合通信代价</a>）：</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>选项 A：<code>out_sharding=jax.P('X', 'Y')</code></h4>
+<ul>
+<li><strong>触发通信</strong>：<code>ReduceScatter</code> 沿 <code>Y</code> 轴规约并分散到特征维 $F$。</li>
+<li><strong>通信量</strong>：约为 <code>AllReduce</code> 的 <strong>一半</strong>，同时把输出激活显存也沿 <code>Y</code> 轴切分（序列并行 / 张量并行常见衔接方式）。</li>
+</ul>
+</div>
+<div class="compare-card"><h4>选项 B：<code>out_sharding=jax.P('X', None)</code></h4>
+<ul>
+<li><strong>触发通信</strong>：<code>AllReduce</code> 沿 <code>Y</code> 轴规约并在所有 <code>Y</code> 设备上保留完整副本。</li>
+<li><strong>通信量</strong>：<code>ReduceScatter</code> 的 <strong>2 倍</strong>，适合下游算子需要完整特征维 $F$ 的场景。</li>
+</ul>
+</div>
+</div>
+<p>只要在 <code>einsum</code>（同理也适用于 <code>jnp.reshape</code> 等存在布局歧义的算子）中显式传入 <code>out_sharding</code>，歧义即刻消除，类型推导也变得完全透明：</p>
+<pre><code class="hljs language-py"><span class="hljs-meta">@jax.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_square</span>(<span class="hljs-params">In, W</span>):
+  <span class="hljs-keyword">return</span> jnp.einsum(<span class="hljs-string">&#x27;bd,df-&gt;bf&#x27;</span>, jnp.square(In), W, out_sharding=jax.P(<span class="hljs-string">&#x27;X&#x27;</span>, <span class="hljs-string">&#x27;Y&#x27;</span>))
+
+out = matmul_square(In, W)
+<span class="hljs-built_in">print</span>(jax.typeof(out))  <span class="hljs-comment"># bfloat16[8@X,8192@Y]</span>
+</code></pre>
+<p><strong>混合使用技巧</strong>：Auto 与 Explicit 并非二选一。你可以在同一张计算图中借助 <code>jax.sharding.auto_axes</code> 与 <code>jax.sharding.explicit_axes</code> 在不同网格轴或不同子模块之间自由切换模式（更多细节参见 <a href="https://docs.jax.dev/en/latest/notebooks/explicit-sharding.html">JAX Explicit Sharding 官方指南</a>）。</p>
+<hr>
+<h2 id="manual-sharding-mode-via-shard-map"><span class="step-badge">04</span> 手动分片模式：基于 <code>shard_map</code> 的局部视角与极致 Overlap</h2>
+<p>如果说 Auto 是“编译器代驾”、Explicit 是“类型守门员”，那么 <a href="https://jax.readthedocs.io/en/latest/jep/14273-shard-map.html"><code>jax.shard_map</code></a> 则是彻底切入<strong>手动挡</strong>：</p>
+<ul>
+<li><strong><code>jax.jit</code> 提供全局视角（Global View）</strong>：函数签名和内部逻辑看到的都是完整的逻辑张量形状。</li>
+<li><strong><code>jax.shard_map</code> 提供单设备局部视角（Per-device Local View）</strong>：输入按 <code>in_specs</code> 切分后送入各卡，函数体看到的 <code>x.shape</code> 是<strong>本卡真实持有的局部切片</strong>；所有跨卡通信必须手写（如 <code>jax.lax.all_gather</code>、<code>jax.lax.psum</code>、<code>jax.lax.pmean</code>、<code>jax.lax.ppermute</code>、<code>jax.lax.all_to_all</code>），最终返回值按 <code>out_specs</code> 重新拼装为全局张量。</li>
+</ul>
+<h3 id="入门示例在局部视角下做跨分片非均匀切片与求平均">入门示例：在局部视角下做跨分片非均匀切片与求平均</h3>
+<p>试着读下面这段代码，判断输出 <code>out</code> 的数学含义<button type="button" class="fn-ref" data-fn="2" aria-label="注释 2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> 如果你想在 Colab 中通过模拟网格亲手跑一遍这段代码，可以在单元格里先执行 <code>import jax; jax.config.update('jax_num_cpu_devices', 8)</code>。</span>：</p>
+<pre><code class="hljs language-py"><span class="hljs-keyword">import</span> jax
+<span class="hljs-keyword">import</span> jax.numpy <span class="hljs-keyword">as</span> jnp
+
+Explicit = jax.sharding.AxisType.Explicit
+
+mesh = jax.make_mesh((<span class="hljs-number">2</span>, <span class="hljs-number">4</span>), (<span class="hljs-string">&#x27;x&#x27;</span>, <span class="hljs-string">&#x27;y&#x27;</span>), (Explicit, Explicit))
+jax.set_mesh(mesh)
+
+x = jnp.arange(<span class="hljs-number">0</span>, <span class="hljs-number">512</span>, dtype=jnp.int32, out_sharding=jax.P((<span class="hljs-string">&#x27;x&#x27;</span>, <span class="hljs-string">&#x27;y&#x27;</span>)))
+
+<span class="hljs-comment"># 该函数在每台设备上只会看到原数组的 1/8。</span>
+<span class="hljs-meta">@jax.shard_map(<span class="hljs-params">in_specs=jax.P(<span class="hljs-params">(<span class="hljs-params"><span class="hljs-string">&#x27;x&#x27;</span>, <span class="hljs-string">&#x27;y&#x27;</span></span>)</span>), out_specs=jax.P(<span class="hljs-params"></span>)</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">slice_and_average</span>(<span class="hljs-params">x</span>):
+  <span class="hljs-keyword">assert</span> x.shape == (<span class="hljs-number">512</span> // <span class="hljs-number">8</span>,)
+  <span class="hljs-keyword">return</span> jax.lax.pmean(x[:<span class="hljs-number">4</span>], axis_name=(<span class="hljs-string">&#x27;x&#x27;</span>, <span class="hljs-string">&#x27;y&#x27;</span>))
+
+out = slice_and_average(x)
+<span class="hljs-keyword">assert</span> out.shape == (<span class="hljs-number">4</span>,)
+</code></pre>
+<p><strong>代码拆解</strong>：<code>x</code> 的全局长度为 512，按 <code>('x', 'y')</code> 切分到 $2 \times 4 = 8$ 颗芯片，每颗芯片本地持有连续的 64 个元素。<code>slice_and_average</code> 在每颗芯片上各自切出本地前 4 个元素，再沿 <code>('x', 'y')</code> 执行 <code>pmean</code>（跨 8 卡求均值）。因此，它等价于计算：</p>
+<p>\[\text{out} = \text{mean}\!\left(x[0:4],\; x[64:68],\; x[128:132],\; \dots,\; x[448:452]\right)\]</p>
+<p>如果在全局视角的 <code>jax.jit</code> 下硬写这种“按物理分片取前缀再求平均”的逻辑，必须先 <code>reshape</code> 强行对齐物理切分粒度，并祈祷 XLA 不会插入莫名其妙的通信；而在 <code>shard_map</code> 中，局部视角天然表达了真实意图，且严格只执行你写出的那一次 <code>pmean</code>。</p>
+<hr>
+<h3 id="硬核实战手写集合矩阵乘法collective-matmul实现通信-计算重叠">硬核实战：手写集合矩阵乘法（Collective Matmul）实现通信-计算重叠</h3>
+<p>现在进入真实大语言模型（LLM）张量并行中最核心的性能优化战场。假设输入激活已沿模型维 $D$ 切分，权重沿输出维 $F$ 切分，我们要计算：</p>
+<p>\[A[B_X, D_Y] \times_D W[D, F_Y] \longrightarrow \text{Out}[B_X, F_Y]\]</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>朴素串行写法（默认 <code>jit</code> 行为）</h4>
+<ol>
+<li>$A[B_X, D] = \mathbf{AllGather}_Y\!\left(A[B_X, D_Y]\right)$</li>
+<li>$\text{Out}[B_X, F_Y] = A[B_X, D] \times_D W[D, F_Y]$</li>
+</ol>
+<p><strong>瓶颈</strong>：第 1 步 <code>AllGather</code> 必须等所有分块传输完毕才能启动矩阵乘，通信期间 TPU 的 <strong>MXU 完全空转</strong>，无法 Overlap。</p>
+</div>
+<div class="compare-card"><h4>集合矩阵乘法（Wang et al. 2023）</h4>
+<p>依据 <a href="https://dl.acm.org/doi/pdf/10.1145/3567955.3567959">Wang et al. 2023</a> 的环状流水思想，把 <code>AllGather</code> 拆解为 $Y-1$ 步 <strong>环置换（Ring Permute）</strong>：</p>
+<ul>
+<li>每张卡立即用<strong>当前本地持有的 $A$ 分块</strong>与对应的 $W$ 分块做子矩阵乘，累加到局部输出 <code>[B/X, F/Y]</code>；</li>
+<li><strong>与此同时</strong>，通过 <code>lax.ppermute</code> 沿 <code>Y</code> 轴环形传递 $A$ 分块，把下一轮所需数据提前送到本地。</li>
+</ul>
+</div>
+</div>
+<div class="formula-card">
+<div class="box-label">集合矩阵乘法的分块循环不变量（Y 轴共 M = axis_size('Y') 颗芯片）</div>
+<p>令当前芯片在 <code>Y</code> 轴上的坐标为 $\text{idx} = \text{axis\_index}(\text{'Y'})$，分块宽度 $c = D / M$。在第 $i \in \{0, 1, \dots, M-1\}$ 轮迭代中：</p>
+<ol>
+<li>
+<p>当前驻留在芯片 $\text{idx}$ 上的 <code>lhs</code> 正好对应原激活 $A$ 的第 $(\text{idx} + i) \bmod M$ 个分块；</p>
+</li>
+<li>
+<p>用 <code>dynamic_slice_in_dim</code> 从本地 <code>rhs</code>（即 $W[D, F_Y]$）切出对应行块 $W_{(\text{idx}+i)\bmod M}$ 并执行乘加：</p>
+<p>\[\text{accum} \leftarrow \text{accum} + \text{lhs} \cdot W_{(\text{idx}+i)\bmod M}\]</p>
+</li>
+<li>
+<p>当 $i < M - 1$ 时，执行一次沿 <code>Y</code> 轴的<strong>向左循环移位</strong> <code>ppermute</code>（芯片 $j$ 发送给芯片 $(j - 1) \bmod M$），使硬件 ICI DMA 与本轮 MXU 矩阵乘并行重叠；最后一轮（$i = M - 1$）直接计算不再置换，省去一次多余通信。</p>
+</li>
+</ol>
+</div>
+<p>下面是完整可运行的 <code>shard_map</code> 实现（设计运行于 TPU v5e-8，也可通过 <code>jax_num_cpu_devices=8</code> 在本地 CPU 上验证数值一致性）：</p>
+<pre><code class="hljs language-py"><span class="hljs-keyword">import</span> functools
+
+<span class="hljs-keyword">import</span> jax
+<span class="hljs-keyword">import</span> jax.numpy <span class="hljs-keyword">as</span> jnp
+<span class="hljs-keyword">import</span> numpy <span class="hljs-keyword">as</span> np
+
+Explicit = jax.sharding.AxisType.Explicit
+
+<span class="hljs-comment"># 本代码设计运行在 TPU v5e-8 环境上。如果你暂时没有 TPU，</span>
+<span class="hljs-comment"># 可以尝试设置 jax.config.update(&#x27;jax_num_cpu_devices&#x27;, 8) 来模拟。</span>
+<span class="hljs-comment">#</span>
+mesh = jax.make_mesh(axis_sizes=(<span class="hljs-number">2</span>, <span class="hljs-number">4</span>), axis_names=(<span class="hljs-string">&#x27;X&#x27;</span>, <span class="hljs-string">&#x27;Y&#x27;</span>), axis_types=(Explicit, Explicit))
+jax.set_mesh(mesh)
+
+B, D, F = <span class="hljs-number">1024</span>, <span class="hljs-number">2048</span>, <span class="hljs-number">8192</span>
+A = jnp.arange(np.prod((B, D))).reshape((B, D))
+W = jnp.arange(np.prod((D, F))).reshape((D, F))
+
+A = jax.device_put(A, jax.P(<span class="hljs-string">&#x27;X&#x27;</span>, <span class="hljs-string">&#x27;Y&#x27;</span>))
+W = jax.device_put(W, jax.P(<span class="hljs-literal">None</span>, <span class="hljs-string">&#x27;Y&#x27;</span>))
+
+<span class="hljs-meta">@functools.partial(<span class="hljs-params">jax.jit, out_shardings=jax.P(<span class="hljs-params"><span class="hljs-string">&#x27;X&#x27;</span>, <span class="hljs-string">&#x27;Y&#x27;</span></span>)</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul</span>(<span class="hljs-params">lhs, rhs</span>):
+  <span class="hljs-keyword">return</span> lhs @ rhs
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">collective_matmul_allgather_lhs_contracting</span>(<span class="hljs-params">lhs, rhs</span>):
+  <span class="hljs-comment"># lhs 是沿着环不断轮转的操作数；rhs 是驻留在本地的操作数</span>
+  axis_size = jax.lax.axis_size(<span class="hljs-string">&#x27;Y&#x27;</span>)  <span class="hljs-comment"># 本例中 axis_size = 4</span>
+  idx = jax.lax.axis_index(<span class="hljs-string">&#x27;Y&#x27;</span>)
+
+  chunk_size = lhs.shape[<span class="hljs-number">1</span>]
+  <span class="hljs-keyword">assert</span> rhs.shape[<span class="hljs-number">0</span>] % chunk_size == <span class="hljs-number">0</span>
+
+  <span class="hljs-keyword">def</span> <span class="hljs-title function_">f</span>(<span class="hljs-params">i, carrys</span>):
+    accum, lhs = carrys
+    rhs_chunk = jax.lax.dynamic_slice_in_dim(rhs, (idx + i) % axis_size * chunk_size, chunk_size)
+    <span class="hljs-comment"># 计算当前分块的矩阵乘法</span>
+    update = lhs @ rhs_chunk
+    <span class="hljs-comment"># 向左循环移位（circular shift）</span>
+    lhs = jax.lax.ppermute(
+        lhs,
+        axis_name=<span class="hljs-string">&#x27;Y&#x27;</span>,
+        perm=[(j, (j - <span class="hljs-number">1</span>) % axis_size) <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(axis_size)]
+    )
+    <span class="hljs-keyword">return</span> accum + update, lhs
+
+  accum = jnp.zeros((lhs.shape[<span class="hljs-number">0</span>], rhs.shape[<span class="hljs-number">1</span>]), dtype=lhs.dtype)
+  accum = jax.lax.pcast(accum, (<span class="hljs-string">&#x27;X&#x27;</span>, <span class="hljs-string">&#x27;Y&#x27;</span>), to=<span class="hljs-string">&#x27;varying&#x27;</span>)
+  accum, lhs = jax.lax.fori_loop(<span class="hljs-number">0</span>, axis_size - <span class="hljs-number">1</span>, f, (accum, lhs), unroll=<span class="hljs-literal">True</span>)
+
+  <span class="hljs-comment"># 在最后一次置换之后计算最后一个分块，使 lhs 保持在调用前的原始状态</span>
+  i = axis_size - <span class="hljs-number">1</span>
+  rhs_chunk = jax.lax.dynamic_slice_in_dim(rhs, (idx + i) % axis_size * chunk_size, chunk_size)
+  update = lhs @ rhs_chunk
+  <span class="hljs-keyword">return</span> accum + update
+
+jit_sharded_f = jax.jit(jax.shard_map(
+  collective_matmul_allgather_lhs_contracting,
+  in_specs=(jax.P(<span class="hljs-string">&#x27;X&#x27;</span>, <span class="hljs-string">&#x27;Y&#x27;</span>), jax.P(<span class="hljs-literal">None</span>, <span class="hljs-string">&#x27;Y&#x27;</span>)), out_specs=jax.P(<span class="hljs-string">&#x27;X&#x27;</span>, <span class="hljs-string">&#x27;Y&#x27;</span>)))
+
+shmapped_out = jit_sharded_f(A, W)
+expected_out = matmul(A, W)
+
+np.testing.assert_array_equal(shmapped_out, expected_out)
+</code></pre>
+<blockquote>
+<p><strong>实现细节注记</strong>：代码中 <code>jax.lax.pcast(accum, ('X', 'Y'), to='varying')</code> 是 Explicit/Sharding-in-Types 与 <code>shard_map</code> 协同时的关键标注——因为 <code>jnp.zeros</code> 初始在各设备上值相同（invariant），在累加随芯片变化的局部乘积前将其转为 <code>varying</code>；而 <code>fori_loop(..., unroll=True)</code> 将循环展开，让 XLA 调度器能直接看到相邻迭代间的 <code>lhs @ rhs_chunk</code> 与 <code>ppermute</code>，从而自动异步调度二者并行执行。</p>
+</blockquote>
+<h3 id="xprof-实测对比眼见为实的-overlap-收益">XProf 实测对比：眼见为实的 Overlap 收益</h3>
+<p>在真实 TPU 上对上述实现进行性能剖析，结果极具说服力：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">实现方案</th>
+<th style="text-align:right">实测总耗时</th>
+<th style="text-align:right">相对无分片基线开销</th>
+<th style="text-align:left">XProf 瓶颈特征</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>默认 <code>jax.jit</code>（非重叠）</strong></td>
+<td style="text-align:right"><strong>311 μs</strong></td>
+<td style="text-align:right">+38.8%</td>
+<td style="text-align:left">开头存在大块阻塞式 <code>AllGather</code>，期间 MXU 闲置</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>手写 <code>shard_map</code> Collective Matmul</strong></td>
+<td style="text-align:right"><strong>244 μs</strong></td>
+<td style="text-align:right"><strong>+8.9%</strong></td>
+<td style="text-align:left">阻塞式 <code>AllGather</code> 彻底消失，时间轴几乎全为有效矩阵计算</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>无收缩维分片纯矩阵乘基线</strong></td>
+<td style="text-align:right"><strong>224 μs</strong></td>
+<td style="text-align:right">0%（理论下界）</td>
+<td style="text-align:left">零跨卡通信，纯 MXU 计算上限</td>
+</tr>
+</tbody>
+</table></div>
+<p>下面是默认 <code>jit</code> 版本的 XProf 剖析图（原始链接见 <a href="https://imgur.com/a/e9I6SrM">此处</a>），总耗时 <strong>311 μs</strong>，开头一段醒目的阻塞式 <code>AllGather</code> 暴露无遗：</p>
+<figure class="book-figure"><img src="../../assets/img/not-overlapped.png" alt="默认 jax.jit 执行分片矩阵乘法的 XProf 剖析图（总耗时 311 μs）：开头的阻塞式 AllGather 独占了大量时间，期间 MXU 处于空转等待状态。" loading="lazy" /><figcaption>默认 jax.jit 执行分片矩阵乘法的 XProf 剖析图（总耗时 311 μs）：开头的阻塞式 AllGather 独占了大量时间，期间 MXU 处于空转等待状态。</figcaption></figure>
+<p>而手写 <code>shard_map</code> 集合矩阵乘法的剖析图（原始链接见 <a href="https://imgur.com/a/21iy0Sv">此处</a>）总耗时骤降至 <strong>244 μs</strong>——阻塞的 <code>AllGather</code> 已被完全消化在计算流水中，几乎全屏都是满载计算，非常逼近收缩维不分片时的 <a href="https://imgur.com/a/i3gNKfq">224 μs 纯矩阵乘基线</a>：</p>
+<figure class="book-figure"><img src="../../assets/img/overlapped.png" alt="手写 shard_map 集合矩阵乘法的 XProf 剖析图（总耗时 244 μs）：阻塞式 AllGather 彻底消失，通信与分块矩阵乘高度重叠，整体已非常逼近 224 μs 无分片基线。" loading="lazy" /><figcaption>手写 shard_map 集合矩阵乘法的 XProf 剖析图（总耗时 244 μs）：阻塞式 AllGather 彻底消失，通信与分块矩阵乘高度重叠，整体已非常逼近 224 μs 无分片基线。</figcaption></figure>
+<p class="takeaway"><strong>TPU 性能工程闭环：</strong>先把模型在 Auto/Explicit 下跑通，用 XProf 抓出暴露在关键路径上的阻塞通信，再精准针对热点算子下沉到 <code>shard_map</code> 实现通信-计算重叠——这正是把大模型训练/推理 FLOPs 利用率推向硬件屋顶线的标准打法。更多实战模式强烈推荐阅读 <a href="https://jax.readthedocs.io/en/latest/notebooks/shard_map.html#example-1-all-gather-on-one-side">JAX 官方 <code>shard_map</code> 教程</a>。</p>
+<hr>
+<h2 id="05-实战练习题从局部算子到-moe-与双向集合矩阵乘"><span class="step-badge">05</span> 实战练习题：从局部算子到 MoE 与双向集合矩阵乘</h2>
+<p>以下四道实战练习层层递进，覆盖局部视角算子、分布式 MoE 路由与端到端 Transformer Overlap 模块。由于 Colab 已不再免费提供 TPU v2-8 切片，建议使用 <a href="https://www.kaggle.com/">Kaggle</a>（目前仍免费提供 TPU）或申请一个 8 核 GCP TPU 切片完成实测<button type="button" class="fn-ref" data-fn="3" aria-label="注释 3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> 如果你只是想在虚拟问题上模拟多设备网格，也可以在 CPU 上用 <code>import jax; jax.config.update('jax_num_cpu_devices', 8)</code> 虚拟出 8 个设备（需要 jax &gt;= 0.4.27 左右），不过这无法反映真实的硬件性能。</span>。下文统一假设手头共有 $N$ 台可用设备。</p>
+<h3 id="问题-1分片局部均值与分片内滚动差分">问题 1：分片局部均值与分片内滚动差分</h3>
+<p>设激活张量 $A$ 形状为 <code>float32[S_X, D_Y]</code>，满足 $X \times Y = N$。请完成以下两项任务：</p>
+<ol>
+<li>编写一个 JAX 函数，计算每个 $(X, Y)$ 分片内部的均值，返回一个形状为 <code>[X, Y]</code> 的数组，其中 <code>arr[i, j]</code> 等于第 $(i, j)$ 个分片内所有元素的平均值。分别用 <code>jax.jit</code> 与 <code>shard_map</code> 实现，并做性能剖析对比耗时：编译器是否插入了额外通信？<em>提示：理论上应零通信，但 XLA 有时仍会多此一举插入通信。</em></li>
+<li>编写一个 JAX 函数，对给定偏移量 <code>shift</code>，<strong>在沿 <code>X</code> 轴的每个分片内部</strong>计算 <code>roll(x, shift, axis=0) - x</code>。此处直接用 <code>shard_map</code> 实现即可（不必在 <code>jax.jit</code> 里硬拗）。</li>
+</ol>
+<details class="problem-details"><summary>点击展开解答</summary><div class="details-body"><p><strong>第 1 小题</strong>：注意在全局视角下用 <code>jax.jit</code> 表达局部均值，不得不先写一段相当别扭的 4D <code>reshape</code> 对齐物理分片维度；而 <code>shard_map</code> 只需一行 <code>lambda x: x.mean(keepdims=True)</code>。</p>
+<pre><code class="hljs language-py"><span class="hljs-keyword">import</span> numpy <span class="hljs-keyword">as</span> np
+
+<span class="hljs-keyword">import</span> jax
+<span class="hljs-keyword">import</span> jax.numpy <span class="hljs-keyword">as</span> jnp
+
+Auto = jax.sharding.AxisType.Auto
+
+mesh = jax.make_mesh((<span class="hljs-number">4</span>, <span class="hljs-number">2</span>), (<span class="hljs-string">&#x27;X&#x27;</span>,<span class="hljs-string">&#x27;Y&#x27;</span>), (Auto, Auto))
+
+average_shmap = jax.shard_map(
+    <span class="hljs-keyword">lambda</span> x: x.mean(keepdims=<span class="hljs-literal">True</span>),
+    mesh=mesh,
+    in_specs=jax.P(<span class="hljs-string">&#x27;X&#x27;</span>,<span class="hljs-string">&#x27;Y&#x27;</span>), out_specs=jax.P(<span class="hljs-string">&#x27;X&#x27;</span>,<span class="hljs-string">&#x27;Y&#x27;</span>)
+)
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">average</span>(<span class="hljs-params">x</span>):
+  X, Y = mesh.axis_sizes
+  <span class="hljs-keyword">return</span> x.reshape(X, x.shape[<span class="hljs-number">0</span>] // X, Y, x.shape[<span class="hljs-number">1</span>] // Y).mean(axis=(<span class="hljs-number">1</span>, <span class="hljs-number">3</span>))
+
+average_jit = jax.jit(average, out_shardings=jax.NamedSharding(mesh, jax.P(<span class="hljs-string">&#x27;X&#x27;</span>,<span class="hljs-string">&#x27;Y&#x27;</span>)))
+
+x = jnp.arange(<span class="hljs-number">8</span> * <span class="hljs-number">64</span> * <span class="hljs-number">8</span>, dtype=jnp.float32).reshape(<span class="hljs-number">8</span> * <span class="hljs-number">64</span>, <span class="hljs-number">8</span>)
+x = jax.device_put(x, jax.NamedSharding(mesh, jax.P(<span class="hljs-string">&#x27;X&#x27;</span>,<span class="hljs-string">&#x27;Y&#x27;</span>)))
+
+y1 = average_shmap(x)
+y2 = average_jit(x)
+
+np.testing.assert_array_equal(y1, y2)
+</code></pre>
+<p><strong>第 2 小题</strong>：题目只要求 <code>shard_map</code> 版本，下面同时附上 <code>jax.jit</code> 写法以作直观对比：</p>
+<pre><code class="hljs language-py"><span class="hljs-keyword">import</span> numpy <span class="hljs-keyword">as</span> np
+
+<span class="hljs-keyword">import</span> jax
+<span class="hljs-keyword">import</span> jax.numpy <span class="hljs-keyword">as</span> jnp
+
+<span class="hljs-keyword">import</span> functools
+
+Auto = jax.sharding.AxisType.Auto
+
+mesh = jax.make_mesh((<span class="hljs-number">4</span>, <span class="hljs-number">2</span>), (<span class="hljs-string">&#x27;X&#x27;</span>,<span class="hljs-string">&#x27;Y&#x27;</span>), (Auto, Auto))
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">shift_shmap</span>(<span class="hljs-params">x, shift: <span class="hljs-built_in">int</span></span>):
+  shmapped = jax.shard_map(
+      <span class="hljs-keyword">lambda</span> x: jnp.roll(x, shift, axis=<span class="hljs-number">0</span>) - x,
+      mesh=mesh,
+      in_specs=jax.P(<span class="hljs-string">&#x27;X&#x27;</span>,<span class="hljs-string">&#x27;Y&#x27;</span>), out_specs=jax.P(<span class="hljs-string">&#x27;X&#x27;</span>,<span class="hljs-string">&#x27;Y&#x27;</span>)
+  )
+  <span class="hljs-keyword">return</span> shmapped(x)
+
+<span class="hljs-meta">@functools.partial(<span class="hljs-params">jax.jit, static_argnames=[<span class="hljs-string">&#x27;shift&#x27;</span>], out_shardings=jax.NamedSharding(<span class="hljs-params">mesh, jax.P(<span class="hljs-params"><span class="hljs-string">&#x27;X&#x27;</span>,<span class="hljs-string">&#x27;Y&#x27;</span></span>)</span>)</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">shift_jit</span>(<span class="hljs-params">x, shift: <span class="hljs-built_in">int</span></span>):
+  X, Y = mesh.axis_sizes
+  reshaped = x.reshape(X, x.shape[<span class="hljs-number">0</span>] // X, -<span class="hljs-number">1</span>)
+  <span class="hljs-keyword">return</span> (jnp.roll(reshaped, shift, axis=<span class="hljs-number">1</span>) - reshaped).reshape(x.shape[<span class="hljs-number">0</span>], x.shape[<span class="hljs-number">1</span>])
+
+x = jnp.arange(<span class="hljs-number">8</span> * <span class="hljs-number">64</span> * <span class="hljs-number">8</span>, dtype=jnp.float32).reshape(<span class="hljs-number">8</span> * <span class="hljs-number">64</span>, <span class="hljs-number">8</span>)
+x = jax.device_put(x, jax.NamedSharding(mesh, jax.P(<span class="hljs-string">&#x27;X&#x27;</span>,<span class="hljs-string">&#x27;Y&#x27;</span>)))
+
+y1 = shift_shmap(x, <span class="hljs-number">5</span>)
+y2 = shift_jit(x, <span class="hljs-number">5</span>)
+
+np.testing.assert_array_equal(y1, y2)
+</code></pre>
+</div></details>
+<hr>
+<h3 id="问题-2从零搭建分布式混合专家moe算子">问题 2：从零搭建分布式混合专家（MoE）算子</h3>
+<p>设专家权重张量 $W$ 为 <code>float32[E_X, D, F]</code>（共 $E$ 个专家，沿 <code>X</code> 轴专家并行），输入激活 $A$ 为 <code>float32[S_X, D]</code>，路由分配数组 $B$ 为 <code>int32[S_X]</code>，其中 $B[i] \in [0, E)$ 指示第 $i$ 个 token 应交由哪个专家处理。目标是高效计算：</p>
+<p>\[\text{Out}[i] = A[i] \,@\, W[B[i]]\]</p>
+<ol>
+<li><strong>单设备基线</strong>：先忽略分片、缩小张量尺寸，编写单设备本地实现。<em>要求：绝不能物化形状为 <code>[S, D, F]</code> 的中间张量！提示：可行方案包括——① 遍历各专家，对全量 $A$ 乘 <code>W[e]</code> 再乘以二值掩码（最简单但浪费算力）；② 将 token 按目标专家排序后放入形状为 <code>[E, S, D]</code> 的填充缓冲区再做批量矩阵乘并屏蔽填充（思考：为什么第二维长度最坏情况下必须取 $S$？）；③ 排序后直接调用 <code>jax.lax.ragged_dot</code>，彻底消除填充开销。</em></li>
+<li><strong>观察 <code>jax.jit</code> 的默认通信</strong>：直接对第 1 步实现套上 <code>jax.jit</code> 并做性能剖析，观察编译器插入了哪些通信以及耗时如何。</li>
+<li><strong>改用 <code>shard_map</code> 显式通信</strong>：上面大概率会发现编译器对激活执行了全量 $\mathbf{AllGather}_X([S_X, D])$——既吃通信带宽又容易撑爆单卡 HBM。请用 <code>shard_map</code> 分两版重构：
+<ul>
+<li><strong>第一版</strong>：先用 <code>jax.lax.all_gather</code> 搭配第 1 步的重排逻辑跑通；</li>
+<li><strong>第二版</strong>：彻底避免物化 <code>[E, S, D]</code>，在 <code>jax.lax.while_loop</code> 中配合 <code>jax.lax.all_to_all</code> 按不规则分块（ragged chunking）流式完成计算，既不攒全量激活也不浪费填充算力。对比实测加速比。</li>
+</ul>
+</li>
+<li><strong>扩展到 Top-$k$ 路由</strong>：现实 MoE 通常将每个 token 同时路由至 $k$ 个专家并加权/算术平均，此时 $B$ 形状变为 <code>int32[S_X, k]</code>。重构代码以支持该场景。</li>
+</ol>
+<details class="problem-details"><summary>点击展开（部分）解答</summary><div class="details-body"><p><strong>第 1 小题</strong>：最直接的“遍历专家 + 掩码屏蔽”参考实现（不对 token 排序）：</p>
+<pre><code class="hljs language-py"><span class="hljs-keyword">def</span> <span class="hljs-title function_">moe_local</span>(<span class="hljs-params">W: jnp.ndarray, A: jnp.ndarray, B: jnp.ndarray</span>) -&gt; jnp.ndarray:
+    S, _ = A.shape
+    E, _, F = W.shape
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">expert_forward</span>(<span class="hljs-params">carry, e</span>):
+        output = carry  <span class="hljs-comment"># [S, F]</span>
+        mask = (B == e)[:, <span class="hljs-literal">None</span>]  <span class="hljs-comment"># [S, 1]</span>
+        expert_result = A @ W[e]  <span class="hljs-comment"># [S, F] - 当前专家对全部 token 执行变换</span>
+        output = output + expert_result * mask  <span class="hljs-comment"># 仅保留分配给当前专家的 token 结果</span>
+        <span class="hljs-keyword">return</span> output, <span class="hljs-literal">None</span>
+
+    output = jnp.zeros((S, F))
+    output, _ = jax.lax.scan(expert_forward, output, jnp.arange(E))
+
+    <span class="hljs-keyword">return</span> output
+</code></pre>
+<blockquote>
+<p><strong>性能诊断</strong>：上述写法每个专家都把全部 $S$ 个 token 乘了一遍，有效算力利用率仅 $1/E$。生产级做法是先按 <code>B</code> 对 token 排序，统计每个专家分得的 token 计数，再调用 <strong><code>jax.lax.ragged_dot</code></strong> ——既避免了最坏情况（所有 token 涌入同一专家）导致的 <code>[E, S, D]</code> 静态填充缓冲区，又实现了零冗余 FLOPs。</p>
+</blockquote>
+<p><strong>第 3 小题</strong>：分块流式 <code>all_to_all</code> 的核心伪代码思路（欢迎补充完整可运行实现）：</p>
+<pre><code class="hljs language-py">chunk_size = <span class="hljs-number">128</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul</span>(<span class="hljs-params">W, x, B</span>):
+  i = <span class="hljs-number">0</span>
+  outs = []
+  x = <span class="hljs-comment"># 根据路由分配 B 对 x 进行排序</span>
+  <span class="hljs-keyword">while</span> (chunk := x[i:i+chunk_size]).<span class="hljs-built_in">any</span>():
+     chunk = all_to_all(chunk)
+     outs.append(matmul_local(W, chunk))
+     i += chunk_size
+  <span class="hljs-keyword">return</span> concat(outs)
+</code></pre>
+<p>核心思路是按固定 <code>chunk_size</code> 迭代切片：对每个分块执行局部排序并通过 <code>all_to_all</code> 路由到对应专家所在设备，随后仅在本地完成有效专家矩阵乘，最后拼接回输出。</p>
+</div></details>
+<hr>
+<h3 id="问题-3构建端到端-overlap-的-transformer-mlp-模块">问题 3：构建端到端 Overlap 的 Transformer MLP 模块</h3>
+<p>把正文中的 AllGather Collective Matmul 推广到完整的 Transformer 前馈网络（FFN）：</p>
+<ol>
+<li>
+<p><strong>热身：AllReduce 集合矩阵乘法</strong> — 计算 $A[B_X, D_Y] \times_D W[D_Y, F] \to \text{Out}[B_X, F]$（输出沿 <code>X</code> 分片、沿 <code>Y</code> 复制）。对比“本地 Matmul + AllReduce”的朴素版本，尝试沿输出维 $F$ 分块（tile）并结合 <code>jax.lax.psum</code> 实现通信与计算重叠。<em>注：受限于 XLA 对此类模式的调度行为，实际速度未必优于基线，建议以 XProf 实测为准。</em></p>
+</li>
+<li>
+<p><strong>核心：ReduceScatter 集合矩阵乘法</strong> — 对应 Transformer 下投影（down-projection）矩阵：</p>
+<p>\[\text{Tmp}[B_X, F_Y] \times_F W_2[F_Y, D] \longrightarrow \text{Out}[B_X, D_Y]\]</p>
+<p>用 <code>shard_map</code> 实现重叠版本，确保只传输理论最小数据量。<em>提示：每轮计算目标芯片对应的 $D$ 分块，并在累加的同时沿环 <code>ppermute</code> 传递中间部分和。</em></p>
+</li>
+<li>
+<p><strong>端到端拼接</strong> — 将正文的 AllGather 集合矩阵乘法与第 2 小题的 ReduceScatter 集合矩阵乘法串联，构建完整且通信-计算重叠的 Transformer 块：</p>
+<p>\[\text{In}[B_X, D_Y] \times_D W_{\text{in}}[D, F_Y] \times_F W_{\text{out}}[F_Y, D] \longrightarrow \text{Out}[B_X, D_Y]\]</p>
+<p>注意此处依然不能预合并权重<button type="button" class="fn-ref" data-fn="4" aria-label="注释 4">[4]</button><span class="fn-inline" id="fn-inline-4" hidden><strong>[注 4]</strong> 与前文一样，由于此处省略了中间的非线性激活函数，我们并不能先合并计算 $W_{in} \cdot W_{out}$。</span>。与纯 <code>jax.jit</code> 基线相比，端到端提速了多少？</p>
+</li>
+</ol>
+<hr>
+<h3 id="问题-4升级为双向环bidirectional-ring集合矩阵乘法">问题 4：升级为双向环（Bidirectional Ring）集合矩阵乘法</h3>
+<p>前面实现的所有集合矩阵乘法均采用<strong>单向环（unidirectional）</strong>：数据只沿环的单一方向置换，仅用掉了 TPU 2D/3D Torus ICI 链路一半的双向带宽（回顾<a href="../tpus/">第 2 部分 TPU 互联拓扑</a>）。请改写集合 AllReduce 矩阵乘法与集合 ReduceScatter 矩阵乘法，将数据拆分为两半沿正反两个方向同时置换，实测还能再提速多少？</p>
+<hr>
+<h3 id="第-10-部分到此结束">第 10 部分到此结束</h3>
+<p>全书的核心理论与工程代码已全部贯通！点击前往 <strong><a href="../conclusion/">第 11 部分：总结与延伸阅读</a></strong>，复盘全书心法并获取精选进阶论文书单。</p>
+
+      </article>
+
+      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1">请注意我们创建它们的方式：在数组创建函数中传入 <code>device</code> 参数只是创建特定分片数组的方法之一。另一种方法是先正常用 <code>jnp.array(....)</code> 创建数组，再调用类似 <code>jax.device_put(..., jax.P('X', 'Y'))</code> 的接口。还有一种方式是写一个专门生成所需数组的函数，然后配合你期望的 <code>out_shardings</code> 对该函数做 <code>jit</code> 编译。</li><li id="fn-2">如果你想在 Colab 中通过模拟网格亲手跑一遍这段代码，可以在单元格里先执行 <code>import jax; jax.config.update('jax_num_cpu_devices', 8)</code>。</li><li id="fn-3">如果你只是想在虚拟问题上模拟多设备网格，也可以在 CPU 上用 <code>import jax; jax.config.update('jax_num_cpu_devices', 8)</code> 虚拟出 8 个设备（需要 jax &gt;= 0.4.27 左右），不过这无法反映真实的硬件性能。</li><li id="fn-4">与前文一样，由于此处省略了中间的非线性激活函数，我们并不能先合并计算 $W_{in} \cdot W_{out}$。</li></ol></section>
+      
+      
+    <nav class="chapter-pager" aria-label="章节导航">
+      <a class="pager-card prev" href="../profiling/"><span class="pager-dir">← 上一章 (Part 9)</span><span class="pager-title">性能剖析 Profiling</span></a>
+      <a class="pager-card next" href="../conclusion/"><span class="pager-dir">下一章 (Part 11) →</span><span class="pager-title">总结与延伸阅读</span></a>
+    </nav>
+  
+    </main>
+
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#01-jax-并行编程全景三大范式与-spmd-心智模型">01 JAX 并行编程全景：三大范式与 SPMD 心智模型</a></li><li class="toc-h3"><a href="#工程视角对比jax-全局-spmd-vs-pytorch-ddp-fsdp-dtensor">工程视角对比：JAX 全局 SPMD vs PyTorch DDP / FSDP / DTensor</a></li><li class="toc-h2"><a href="#auto-sharding-mode">02 自动分片模式（Auto Sharding）与 Mesh 核心原语</a></li><li class="toc-h3"><a href="#实战示例用-jaxjit-实现-2d-混合分片矩阵乘">实战示例：用 jax.jit 实现 2D 混合分片矩阵乘</a></li><li class="toc-h3"><a href="#auto-模式的工程痛点挠编译器痒痒compiler-tickling">Auto 模式的工程痛点：“挠编译器痒痒（Compiler Tickling）”</a></li><li class="toc-h2"><a href="#explicit-sharding-mode">03 显式分片模式（Explicit Sharding / Sharding-in-Types）</a></li><li class="toc-h3"><a href="#当分片产生通信歧义时编译期硬拦截">当分片产生通信歧义时：编译期硬拦截</a></li><li class="toc-h2"><a href="#manual-sharding-mode-via-shard-map">04 手动分片模式：基于 shard_map 的局部视角与极致 Overlap</a></li><li class="toc-h3"><a href="#入门示例在局部视角下做跨分片非均匀切片与求平均">入门示例：在局部视角下做跨分片非均匀切片与求平均</a></li><li class="toc-h3"><a href="#硬核实战手写集合矩阵乘法collective-matmul实现通信-计算重叠">硬核实战：手写集合矩阵乘法（Collective Matmul）实现通信-计算重叠</a></li><li class="toc-h3"><a href="#xprof-实测对比眼见为实的-overlap-收益">XProf 实测对比：眼见为实的 Overlap 收益</a></li><li class="toc-h2"><a href="#05-实战练习题从局部算子到-moe-与双向集合矩阵乘">05 实战练习题：从局部算子到 MoE 与双向集合矩阵乘</a></li><li class="toc-h3"><a href="#问题-1分片局部均值与分片内滚动差分">问题 1：分片局部均值与分片内滚动差分</a></li><li class="toc-h3"><a href="#问题-2从零搭建分布式混合专家moe算子">问题 2：从零搭建分布式混合专家（MoE）算子</a></li><li class="toc-h3"><a href="#问题-3构建端到端-overlap-的-transformer-mlp-模块">问题 3：构建端到端 Overlap 的 Transformer MLP 模块</a></li><li class="toc-h3"><a href="#问题-4升级为双向环bidirectional-ring集合矩阵乘法">问题 4：升级为双向环（Bidirectional Ring）集合矩阵乘法</a></li><li class="toc-h3"><a href="#第-10-部分到此结束">第 10 部分到此结束</a></li></ul></aside>
+  </div>
+
+  <div class="lightbox" id="imgLightbox" hidden>
+    <img id="lightboxImg" src="" alt="" />
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+  <script src="../../assets/guide-widgets.js"></script>
+</body>
+</html>

@@ -1,0 +1,1032 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>关于 Transformer 推理的一切 · 交互精学版 · 如何扩展你的模型</title>
+  <meta name="description" content="Prefill 与 Decode、TTFT/TPOT、KV Cache 与量化" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['$', '$'], ['\\(', '\\)']],
+        displayMath: [['$$', '$$'], ['\\[', '\\]']],
+        processEscapes: true,
+        tags: 'ams'
+      },
+      options: {
+        skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+      }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">如何扩展你的模型<span>✨ 交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">✨ 交互精学版</a>
+        <a href="../../inference/" class="">📖 完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://jax-ml.github.io/scaling-book/inference/" target="_blank" rel="noopener">原文 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/scaling-book-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看本项目 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航">
+      <div class="sidebar-group-title">概览与基础</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link" href="../roofline/"><span class="nav-part">P1</span><span>屋顶线 Roofline</span></a>
+<a class="nav-link" href="../tpus/"><span class="nav-part">P2</span><span>理解 TPU 架构</span></a>
+<a class="nav-link" href="../sharding/"><span class="nav-part">P3</span><span>分片矩阵乘法</span></a>
+<div class="sidebar-group-title">训练与扩展</div>
+<a class="nav-link" href="../transformers/"><span class="nav-part">P4</span><span>Transformer 数学</span></a>
+<a class="nav-link" href="../training/"><span class="nav-part">P5</span><span>训练并行化策略</span></a>
+<a class="nav-link" href="../applied-training/"><span class="nav-part">P6</span><span>实战：训练 LLaMA 3</span></a>
+<div class="sidebar-group-title">推理与实战</div>
+<a class="nav-link active" href="../inference/"><span class="nav-part">P7</span><span>Transformer 推理</span></a>
+<a class="nav-link" href="../applied-inference/"><span class="nav-part">P8</span><span>实战：部署 LLaMA 3</span></a>
+<div class="sidebar-group-title">工程与延伸</div>
+<a class="nav-link" href="../profiling/"><span class="nav-part">P9</span><span>性能剖析 Profiling</span></a>
+<a class="nav-link" href="../jax-stuff/"><span class="nav-part">P10</span><span>用 JAX 编程 TPU</span></a>
+<a class="nav-link" href="../conclusion/"><span class="nav-part">P11</span><span>总结与延伸阅读</span></a>
+<a class="nav-link" href="../gpus/"><span class="nav-part">P12</span><span>理解 GPU 架构</span></a>
+    </aside>
+
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 7 · 交互精学版 · Visual Guide</div>
+        <h1 class="chapter-title">关于 Transformer 推理的一切</h1>
+        <p class="chapter-subtitle">Prefill 与 Decode、TTFT/TPOT、KV Cache 与量化</p>
+        <div class="chapter-meta">
+          <span>原著：Google DeepMind（Austin et al., 2025）</span>
+          <span>·</span>
+          <a href="../../inference/">切换至本章完整逐字译文版 →</a>
+          <span>·</span>
+          <a href="https://jax-ml.github.io/scaling-book/inference/" target="_blank" rel="noopener">英文原版 ↗</a>
+        </div>
+      </header>
+
+      <article class="prose">
+        <div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">① 双相本质：Prefill vs Decode</div>
+    <p>推理是披着同一模型外衣的两类异构负载：<strong>Prefill</strong> 并行处理整段提示词、天然计算受限；<strong>Decode</strong> 逐 token 串行生成、长期受限于 HBM 带宽。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">② KV Cache 显存与带宽墙</div>
+    <p>每条请求维护独立 KV 缓存，在批次维度<strong>零复用</strong>。当 KV 搬运量追平权重时，继续增大 Batch 的吞吐收益迅速饱和，必须依靠 GQA、量化与分页管理破局。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">③ 解码专属分布式分片</div>
+    <p>Decode 禁用 FSDP、纯 DP 与序列并行，只能走<strong>深度张量并行</strong>（可突破 FLOPs-ICI 拐点以换取低延迟），并在芯片数超过 KV 头数时对 KV 做头+批次二维分片。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">④ 现代推理引擎系统工程</div>
+    <p>通过 <strong>Continuous Batching</strong> 消除空槽、<strong>Prefill/Decode 分离</strong>解除尾延迟阻塞、<strong>Prefix Trie</strong> 复用公共前缀，并用 <strong>Speculative Decoding</strong> 榨干闲置算力。</p>
+  </div>
+</div>
+<blockquote>
+<p><strong>本章导航</strong>：本精学版按“计算物理约束 → 屋顶线公式推导 → 显存与延迟建模 → KV 与量化压缩 → 多卡分片 → 推理引擎调度 → 实战习题与附录”的工程逻辑重构全章，完整保留全部 19 张原书图解、核心公式、数据表、8 道精解与 4 篇深度附录，并补全原书跳过的逐步代数推导与现代推理系统（W8A16/W4A16、vLLM PagedAttention、PD 分离、Medusa/EAGLE）底层机制。</p>
+</blockquote>
+<hr>
+<h2 id="01-推理的本质从朴素采样到-prefill-decode-双相架构"><span class="step-badge">01</span> 推理的本质：从朴素采样到 Prefill / Decode 双相架构</h2>
+<p>训练关注损失函数下降与固定集群下的吞吐量；而模型上线推理的核心任务是<strong>自回归采样（autoregressive sampling）</strong>：输入前缀序列，模型输出下一个 token 的对数概率分布 $\log p(\text{next token}_i \mid \text{previous tokens})$，采样得到新 token 后拼接到末尾并循环往复，直到输出 <code>&lt;EOS&gt;</code> 或触发长度上限。<button type="button" class="fn-ref" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 从历史来看，你可以在完全不碰推理代码的情况下完成相当惊人数量的 Transformer 研究——基于打分的多选题基准评测甚至不需要正经实现 KV 缓存或生成循环就能高效运行。这意味着，尤其是在科研代码库中，推理路径上往往存在大量触手可及的优化空间。</span></p>
+<h3 id="为什么必须引入-kv-缓存复杂度拆解">为什么必须引入 KV 缓存？复杂度拆解</h3>
+<p>如果不保存任何中间状态，每生成一个新 token 都把当前长度为 $i$ 的整条前缀重新跑一遍前向传播，就是<strong>朴素采样（naive inference）</strong>：</p>
+<figure class="book-figure"><img src="../../assets/img/naive-inference.png" alt="图 1：对 Transformer 进行朴素采样。蓝色 logits 给出下一个 token 的概率分布。由于每步都重算整个前缀，生成 $n$ 个 token 的总复杂度急剧膨胀。" loading="lazy" /><figcaption><b>图 1：</b>对 Transformer 进行朴素采样。蓝色 logits 给出下一个 token 的概率分布。由于每步都重算整个前缀，生成 $n$ 个 token 的总复杂度急剧膨胀。</figcaption></figure>
+<p>让我们把复杂度账本展开算清（假设生成总长度为 $n$）：</p>
+<ul>
+<li><strong>朴素采样（无 KV Cache）</strong>：在第 $i$ 步，FFW 需处理全部 $i$ 个 token（耗时 $O(i)$），因果自注意力需计算 $i \times i$ 矩阵（耗时 $O(i^2)$）。累加 $i = 1 \dots n$：</li>
+</ul>
+<p>\[
+\text{FFW 总量} = \sum_{i=1}^{n} O(i) = O(n^2), \qquad \text{Attention 总量} = \sum_{i=1}^{n} O(i^2) = O(n^3)
+\]</p>
+<ul>
+<li><strong>引入 KV 缓存（KV Cache）</strong>：在因果点积注意力中，历史 token 的键（Key）和值（Value）投影只依赖其自身及更早位置，不会因后续新 token 而改变。只要把每个历史 token 的 $K, V$ 投影缓存在 HBM 中，第 $i$ 步只需对<strong>当前这 1 个新 token</strong> 执行 FFW 与 QKV 投影（$O(1)$），再让新查询向量 $q_i$ 与缓存中的 $i$ 个历史 $K, V$ 做点积（$O(i)$）。累加 $i = 1 \dots n$：</li>
+</ul>
+<p>\[
+\text{FFW 总量} = \sum_{i=1}^{n} O(1) = O(n), \qquad \text{Attention 总量} = \sum_{i=1}^{n} O(i) = O(n^2)
+\]</p>
+<p>借助 KV Cache，FFW 与 Attention 复杂度各自整整降低了一个数量级。由此，Transformer 推理自然分裂为两个特征截然不同的阶段：</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>阶段一：预填充（Prefill）</h4>
+<ul>
+<li><strong>输入</strong>：完整提示词（长度 $S_{\text{in}}$ 通常数百至数万 token）。</li>
+<li><strong>执行</strong>：一次性并行前向计算所有提示词 token，将各层产生的 $K, V$ 投影写入 <strong>KV Cache</strong>，并输出末尾 token 的 logits。</li>
+<li><strong>性能指标</strong>：决定<strong>首字延迟（TTFT, Time To First Token）</strong>。</li>
+<li><strong>硬件特征</strong>：高并发矩阵乘（GEMM），<strong>计算受限（Compute-Bound）</strong>。</li>
+</ul>
+</div>
+<div class="compare-card"><h4>阶段二：生成 / 解码（Generation / Decode）</h4>
+<ul>
+<li><strong>输入</strong>：上一步采样的 <strong>1 个新 token</strong> + 已有 KV Cache。</li>
+<li><strong>执行</strong>：单步前向计算新 token 的 $Q, K, V$，对历史 KV Cache 执行注意力计算，将新 $K, V$ 追加至缓存并产出下一步 logits；循环直至 <code>&lt;EOS&gt;</code>。</li>
+<li><strong>性能指标</strong>：决定<strong>单 token 延迟（TPOT / Per-Token Latency）</strong>。</li>
+<li><strong>硬件特征</strong>：极瘦矩阵-向量乘（GEMV/瘦 GEMM），<strong>显存带宽受限（Memory-Bound）</strong>。</li>
+</ul>
+</div>
+</div>
+<figure class="book-figure"><img src="../../assets/img/cached-inference.png" alt="图 2：带 KV 缓存的高效 Transformer 采样。预填充（Prefill）并行处理提示词并填充 KV 缓存；生成（Generation）每步仅送入 1 个新 token，复用历史 KV 缓存并将新投影追加写回，使 FFW 总复杂度" loading="lazy" /><figcaption><b>图 2：</b>带 KV 缓存的高效 Transformer 采样。<b style="color: red;">预填充（Prefill）</b>并行处理提示词并填充 KV 缓存；<b style="color: blue;">生成（Generation）</b>每步仅送入 1 个新 token，复用历史 KV 缓存并将新投影追加写回，使 FFW 总复杂度降至 $O(n)$。</figcaption></figure>
+<h3 id="推理系统的三维优化目标吞吐ttft-与-tpot">推理系统的三维优化目标：吞吐、TTFT 与 TPOT</h3>
+<p>与训练“单芯片吞吐量越大越好”不同，推理引入了严格的<strong>延迟（Latency）</strong>维度。不同业务场景位于帕累托前沿的不同位置：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">业务负载类型</th>
+<th style="text-align:left">核心优化目标</th>
+<th style="text-align:left">典型批处理策略</th>
+<th style="text-align:left">工程约束特征</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>离线批量推理</strong>（评测打分、合成数据）</td>
+<td style="text-align:left">最小化单 token 摊销成本（最大化单卡吞吐）</td>
+<td style="text-align:left">极大 Batch，充分拉满 MFU</td>
+<td style="text-align:left">对 TTFT 和单条 TPOT 几乎不敏感</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>在线对话 / 流式 API</strong>（ChatGPT / Gemini）</td>
+<td style="text-align:left">低 TTFT + TPOT 快于人类阅读速度 + 规模化低成本</td>
+<td style="text-align:left">动态 Continuous Batching + PD 分离</td>
+<td style="text-align:left">需在延迟 SLA 内尽量提高有效并发</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>端侧本地推理</strong>（笔记本运行 <code>llama.cpp</code>）</td>
+<td style="text-align:left">极致单请求低延迟（TPOT 越小越好）</td>
+<td style="text-align:left">$B = 1$（单用户）</td>
+<td style="text-align:left">严格受限于本地内存带宽与容量，重度依赖 4-bit 量化</td>
+</tr>
+</tbody>
+</table></div>
+<p>下面的交互模拟器直观展示了同一 70B 模型在 <strong>Prefill</strong> 与 <strong>Decode</strong> 阶段的算术强度与耗时悬殊差异——试着拖动输入长度 $S_{\text{in}}$ 与并发 Batch $B$，观察两个阶段瓶颈如何分化：</p>
+<div class="interactive-widget" data-widget="prefill-vs-decode"></div>
+<h3 id="更细粒度地解剖一次前向传播">更细粒度地解剖一次前向传播</h3>
+<p>训练阶段往往只需把 Transformer 粗略看成一摞 FFW 块；但在推理中，FLOPs 更少、合批更难、延迟更苛刻、KV Cache 权重更大，我们必须精确拆分单次前向的三大算子族<button type="button" class="fn-ref" data-fn="2" aria-label="注释 2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> 你在本章中会反复体会到一点：推理比训练严苛得多。我们的 FLOPs 往往少得多，凑大批次（batching）的机会更少，对延迟的敏感度高得多，而且 KV 缓存还极大地增加了推理的复杂性。</span>：</p>
+<ol>
+<li><strong>线性投影运算（Linear Ops）</strong>：MLP（$W_{\text{in}}, W_{\text{out}}$，SwiGLU 为 gate/up/down 三矩阵）与注意力投影（$W_Q, W_K, W_V, W_O$）。执行模式：从 HBM 读权重与激活 → 矩阵乘 → 写回输出激活。</li>
+<li><strong>点积注意力（Dot-Product Attention）</strong>：从 HBM 读取查询 $Q$ 与历史 $K, V$ 缓存 → 执行 $QK^T$、Softmax 与 $AV$ → 写回注意力输出。</li>
+<li><strong>逐元素与控制算子</strong>：LayerNorm / RMSNorm、激活函数、RoPE 位置编码、KV 追加写入与 Token 采样。这类算子 FLOPs 极低，主要依赖算子融合（operator fusion）避免额外 HBM 往返。</li>
+</ol>
+<hr>
+<h2 id="02-线性层与注意力的屋顶线为什么-prefill-吃算力decode-卡带宽"><span class="step-badge">02</span> 线性层与注意力的屋顶线：为什么 Prefill 吃算力、Decode 卡带宽？</h2>
+<p>本节我们用<a href="../roofline/">第 1 部分</a>的屋顶线模型，对<strong>线性层</strong>和<strong>点积注意力</strong>做逐行代数推导，精确定位单卡内部的性能墙。</p>
+<h3 id="21-线性层的算术强度与临界批次大小-btextcrit">2.1 线性层的算术强度与临界批次大小 $B_{\text{crit}}$</h3>
+<p>考虑任意一个线性层：输入激活 $X \in \mathbb{R}^{B \times D}$（单元素字节数 $b_a$），权重 $W \in \mathbb{R}^{D \times F}$（单元素字节数 $b_w$），输出 $Y \in \mathbb{R}^{B \times F}$（字节数 $b_a$）。这里 $B$ 表示<strong>本次前向传播中每个模型副本同时处理的 token 总数</strong>（Prefill 中 $B = B_{\text{req}} \cdot S_{\text{in}}$；Decode 中 $B = B_{\text{req}} \cdot 1$）。</p>
+<p><strong>第一步：写出计算时间与访存时间</strong></p>
+<ul>
+<li>矩阵乘法总浮点运算量（乘加各算 1 FLOP）：$\text{FLOPs} = 2BDF$。</li>
+<li>HBM 读写总字节数（读 $X$、读 $W$、写 $Y$）：$\text{Bytes} = b_a BD + b_w DF + b_a BF$。</li>
+<li>设硬件有效算力为 $C$（FLOPs/s），HBM 带宽为 $W_{\text{hbm}}$（Bytes/s）：</li>
+</ul>
+<p>\[
+T_{\text{math}} = \frac{2BDF}{C}, \qquad T_{\text{comms}} = \frac{b_a BD + b_w DF + b_a BF}{W_{\text{hbm}}}
+\]</p>
+<p>（对于全 bf16 运算，$b_a = b_w = 2$，即 $T_{\text{comms}} = \frac{2BD + 2DF + 2BF}{W_{\text{hbm}}}$。）</p>
+<p><strong>第二步：计算精确算术强度并化简</strong></p>
+<p>因为加速器可重叠（overlap）计算与 HBM 读取，达到计算受限的条件是 $T_{\text{math}} \ge T_{\text{comms}}$，等价于算子算术强度不低于硬件算存比 $\alpha_{\text{hbm}} = C / W_{\text{hbm}}$：</p>
+<p>\[
+I_{\text{linear}} = \frac{2BDF}{b_a BD + b_w DF + b_a BF} = \frac{2B}{b_w + b_a \frac{B}{F} + b_a \frac{B}{D}} \ge \frac{C}{W_{\text{hbm}}} = \alpha_{\text{hbm}}
+\]</p>
+<p>在典型大模型推理中，$D, F \gtrsim 4096 \sim 16384$，而解码批次 $B$ 通常仅数十到数百，因此 $B/F \ll 1$ 且 $B/D \ll 1$，激活搬运项相对权重搬运项可忽略（$b_a BD + b_w DF + b_a BF \approx b_w DF$）：</p>
+<p>\[
+I_{\text{linear}} \approx \frac{2B}{b_w} \ge \frac{C}{W_{\text{hbm}}} \implies B \ge \frac{b_w}{2} \cdot \frac{C}{W_{\text{hbm}}}
+\]</p>
+<p>以 TPU v5e 的全 bf16（$b_w = 2, C = 1.97 \times 10^{14}\text{ FLOPs/s}, W_{\text{hbm}} = 8.20 \times 10^{11}\text{ Bytes/s}$）为例：</p>
+<p>\[
+\alpha_{\text{hbm}}^{\text{v5e, bf16}} = \frac{1.97 \times 10^{14}}{8.20 \times 10^{11}} \approx 240 \implies B_{\text{crit}} = 240
+\]</p>
+<p>将通用量化方案纳入考量：令 $\beta = \text{bits per param} / \text{bits per activation}$（同时注意 $C$ 应取<strong>实际执行矩阵乘的硬件精度峰值算力</strong>），可得广义临界批次公式：</p>
+<div class="formula-card"><p class="box-label">核心公式 · 线性层计算受限临界批次</p>
+<p>\[
+B_{\text{crit}} = \beta \cdot \alpha_{\text{hbm}} = \left(\frac{\text{bits per param}}{\text{bits per activation}}\right) \cdot \frac{C_{\text{act}}}{W_{\text{hbm}}}
+\]</p>
+<ul>
+<li><strong>bf16 权重 × bf16 激活</strong>（W16A16）：TPU v5e 上 $B_{\text{crit}} = 1 \times 240 = \mathbf{240}$；H100 上约为 $\mathbf{280\text{–}295}$。</li>
+<li><strong>int8 权重 × bf16 激活</strong>（W8A16）：权重字节减半，算力仍走 bf16 MXU，$B_{\text{crit}} = \frac{1}{2} \times 240 = \mathbf{120}$。</li>
+<li><strong>int4 权重 × bf16 激活</strong>（W4A16）：权重字节降为 $1/4$，$B_{\text{crit}} = \frac{1}{4} \times 240 = \mathbf{60}$。</li>
+<li><strong>int8 权重 × int8 激活</strong>（W8A8）：权重字节减半，但 TPU v5e 的 int8 峰值算力翻倍至 $394\text{–}400\text{ TOPs/s}$，$\alpha_{\text{hbm}}$ 同步翻倍，$B_{\text{crit}}$ 回到 $\mathbf{240}$！</li>
+</ul>
+</div>
+<div class="intuition-box"><p class="box-label">底层架构延伸 · W8A16/W4A16 片上实时反量化 vs 训练期 FP8</p>
+<p>为什么<strong>训练与 Prefill</strong> 偏爱 <strong>FP8（W8A8）</strong>，而<strong>低延迟 Decode</strong> 更偏爱 <strong>W8A16 / W4A16（Weight-Only Quantization）</strong>？核心在于算子所处的 Roofline 区域与片上存储层级：</p>
+<ol>
+<li><strong>片上实时反量化流水线（On-the-fly Dequantization）</strong>：在 W4A16 / W8A16 融合核函数（如 Marlin、AWQ、TPU Pallas/XLA 融合算子）中，压缩后的 int4/int8 权重及反量化缩放因子（scale/zero-point）经由窄窄的 <strong>HBM 总线</strong>搬入片上 <strong>SRAM / VMEM / 寄存器</strong>；紧接着在寄存器/VPU 内直接反量化为 bf16/fp16，并<strong>不经 HBM 写回</strong>，立刻送入 Tensor Core / MXU 与 bf16 激活执行矩阵乘。</li>
+<li><strong>Decode（Memory-Bound）只缺带宽，不缺 FLOPs</strong>：当 $B \ll B_{\text{crit}}$ 时，MXU / Tensor Core 大量周期处于空转。W4A16 直接把 HBM 权重搬运量砍成 $1/4$，延迟直接缩短近 $4\times$，同时激活值保留高精度 bf16，彻底规避了 LLM 激活离群值（activation outliers）量化带来的精度损失。</li>
+<li><strong>Training / Prefill（Compute-Bound）只缺 FLOPs</strong>：此时 $B \gg B_{\text{crit}}$，HBM 权重加载时间早已被计算掩盖，W4A16 无法提升峰值算力；唯有 <strong>FP8（W8A8）</strong> 能触发硬件 $2\times$ 的低精度矩阵乘单元，真正抬高算力屋顶。</li>
+</ol>
+</div>
+<p class="takeaway"><strong>Prefill vs Decode 线性层铁律：</strong>在 <strong>Prefill</strong> 中，单条提示词长度几乎总是远超 $B_{\text{crit}}$（240–280），线性层天然计算受限——直接最大化 MFU 即可同时优化吞吐与 TTFT，无需为短提示词强行合批。而在 <strong>Decode</strong> 中，每条请求每步只贡献 1 个 token，必须维持超过 240 条并发请求才能吃满 bf16 算力，这在在线低延迟服务中极难达成。</p>
+<hr>
+<h3 id="22-点积注意力与-kv-cache-的算术强度">2.2 点积注意力与 KV Cache 的算术强度</h3>
+<p>转向自注意力模块时，瓶颈机制发生质变。以纯多头注意力（MHA）中单层单头（或将所有头合并维度记为 $D = N \cdot H$）的 <strong>FlashAttention</strong> 融合算子为例<button type="button" class="fn-ref" data-fn="3" aria-label="注释 3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> 这里我们做了不少简化，忽略了 softmax、掩码（mask）等非矩阵乘法 FLOPs。它们理应与主计算或 HBM 读取相互重叠，但在某些代际的 TPU 上做到这一点并不容易。虽然这些细节不会改变“KV 缓存通常是访存受限”的核心结论，但实际工程中仍值得留意。</span>：</p>
+<ol>
+<li>从 HBM 读取查询张量 $Q \in \text{bf16}[B, T, D]$ $\longrightarrow 2BTD\text{ Bytes}$</li>
+<li>从 HBM 读取 KV 缓存 $K, V \in \text{bf16}[B, S, D]$ $\longrightarrow 2 \times 2BSD = 4BSD\text{ Bytes}$</li>
+<li>计算 $QK^T$（FlashAttention 在片上 SRAM/VMEM 完成在线 Softmax，<strong>不将 $[B, S, T]$ 分数矩阵写回 HBM</strong>）$\longrightarrow 2BSTD\text{ FLOPs}$</li>
+<li>计算 $AV$ $\longrightarrow 2BSTD\text{ FLOPs}$</li>
+<li>将输出张量 $O \in \text{bf16}[B, T, D]$ 写回 HBM $\longrightarrow 2BTD\text{ Bytes}$</li>
+</ol>
+<p><strong>将总 FLOPs 除以总 HBM 读写字节数，逐步化简：</strong></p>
+<div class="formula-card"><p class="box-label">核心公式 · 点积注意力算术强度（MHA）</p>
+<p>\[
+I_{\text{MHA}} = \frac{2BSTD + 2BSTD}{2BTD + 4BSD + 2BTD} = \frac{4BSTD}{4BSD + 4BTD} = \frac{ST}{S + T}
+\]</p>
+<ul>
+<li><strong>预填充阶段（$S = T$）</strong>：</li>
+</ul>
+<p>\[
+I_{\text{prefill}} = \frac{T^2}{2T} = \frac{T}{2} = \Theta(T)
+\]</p>
+<p>只要提示词长度 $T \ge 2\alpha_{\text{hbm}}$（TPU v5e 上约为 $480$ tokens），Prefill 注意力即进入<strong>计算受限</strong>区间！</p>
+<ul>
+<li><strong>生成阶段（$T = 1, S \gg 1$）</strong>：</li>
+</ul>
+<p>\[
+I_{\text{decode}} = \frac{S \cdot 1}{S + 1} \approx 1 \quad (\ll \alpha_{\text{hbm}} = 240)
+\]</p>
+<p>分子分母中的批次 $B$ 与维度 $D$ <strong>完全约去</strong>！无论你把 Batch 拉到多大，MHA 解码注意力的算术强度恒定锁死在 $\approx 1\text{ FLOP/Byte}$。</p>
+</div>
+<div class="intuition-box"><p class="box-label">核心直觉 · 为什么增大 Batch 救不了 Decode Attention？</p>
+<p>从线性代数视角看，线性层是<strong>共享权重矩阵乘</strong>（$B$ 条请求的激活共享同一份 $W \in \mathbb{R}^{D \times F}$，每加载 1 字节权重可服务 $B$ 个 token，算术强度随 $B$ 线性增长）；而 Decode Attention 等价于<strong>批次独立权重的矩阵乘（Unique-Weight Matmul）</strong>——第 $b$ 条请求的查询向量 $q_b$ 只能乘以属于它自己的历史 $K_b, V_b$，批次之间<strong>零数据复用</strong>！</p>
+<p>因此，Batch 翻倍，KV Cache 读取字节数同步翻倍，算术强度纹丝不动。唯一能打破这堵墙的方法是在<strong>同一条请求的多个 Query 头之间共享 KV</strong>——也就是 <strong>GQA / MQA</strong>！若每组 $G = N / K$ 个 Query 头共享 1 个 KV 头，则 $K, V$ 字节数缩小 $G$ 倍，Decode Attention 算术强度从 $\approx 1$ 提升至 $\approx G$（例如 LLaMA 3 中 $G=8$，虽仍远低于 240、依然访存受限，但 HBM 带宽消耗直降 $8\times$！）。</p>
+</div>
+<p class="takeaway"><strong>黄金法则：</strong>Prefill 阶段，只要序列长度大于 ~480 tokens，注意力与线性层双双处于计算受限；而在 Decode 阶段，注意力<strong>永远处于 HBM 带宽受限</strong>。</p>
+<p><strong>什么时候增大 Batch 会撞上吞吐收益递减墙？</strong>
+随着 $B$ 增大，线性层的权重读取成本被摊薄到 $1/B$，而 KV 缓存读取成本按 $B$ 线性增长。当<strong>单步总 KV 访存量与模型参数总量相当</strong>时，系统从“权重带宽主导”切换为“KV 带宽主导”，总吞吐逼近天花板 $W_{\text{hbm}} / \text{Bytes}_{\text{KV}}$：</p>
+<p>\[
+B_{\text{sat}} \approx \frac{\text{Parameter Bytes}}{\text{KV Cache Bytes per seq}} \sim \frac{\text{线性层参数字节 } (\propto 2DF)}{\text{KV 缓存字节 } (\propto 2SHK)} \approx \frac{F}{S} \quad (\text{MHA 下 } HK \approx D)
+\]</p>
+<p>若启用 $G = N/K$ 的 GQA，这一拐点可同步放大至 $\sim G \cdot F / S$。</p>
+<hr>
+<h3 id="23-llm-延迟与吞吐量的理论上下界">2.3 LLM 延迟与吞吐量的理论上下界</h3>
+<p>综合线性层（可被算力或带宽限制）与注意力（解码期恒受带宽限制），我们得到整章最重要的三组屋顶线估算公式：</p>
+<div class="formula-card"><p class="box-label">核心公式 · Decode 单步延迟与吞吐理论边界</p>
+<p><strong>① 小批次（全内存带宽受限）单步延迟下界：</strong></p>
+<p>\[
+\text{Theoretical Min Step Time} = \frac{\text{Batch Size} \times \text{KV Cache Size} + \text{Parameter Size}}{\text{Total Memory Bandwidth}}
+\]</p>
+<p><strong>② 小批次理论最大吞吐量（Tokens/s）：</strong></p>
+<p>\[
+\text{Theoretical Max Tokens/s} = \frac{\text{Batch Size}}{\text{Min Step Time}} = \frac{\text{Batch Size} \times \text{Total Memory Bandwidth}}{\text{Batch Size} \times \text{KV Cache Size} + \text{Parameter Size}}
+\]</p>
+<p><strong>③ 通用单步耗时公式（涵盖大 Batch 下 MLP 转为计算受限）：</strong></p>
+<p>\[
+\text{Theoretical Step Time (General)} = \underbrace{\frac{\text{Batch Size} \times \text{KV Cache Size}}{\text{Total Memory Bandwidth}}}_{\text{Attention（永远带宽受限）}} + \underbrace{\max\left(\frac{2 \times \text{Batch Size} \times \text{Parameter Count}}{\text{Total FLOPs/s}}, \frac{\text{Parameter Size}}{\text{Total Memory Bandwidth}}\right)}_{\text{MLP / 线性层（可计算受限）}}
+\]</p>
+</div>
+<blockquote>
+<p><strong>随堂测验</strong>：假设在 TPU v5e 4×4 切片（16 颗芯片）上部署一个 30B 参数的稠密模型，采用 <strong>int8 权重 + bf16 FLOPs（W8A16）</strong> 执行生成，上下文长度 8192，每 token 的 KV 缓存为 100 kB。求 $B=4$ 和 $B=256$ 时的单步延迟理论下界？</p>
+</blockquote>
+<details class="problem-details"><summary>点击查看解答。</summary><div class="details-body"><p><strong>第一步：核算集群硬件规格与数据体量</strong></p>
+<ul>
+<li>集群总 HBM 带宽：$16 \times 8.2 \times 10^{11} = 1.312 \times 10^{13}\text{ Bytes/s}$（$13.12\text{ TB/s}$）。</li>
+<li>集群总 bf16 算力：$16 \times 1.97 \times 10^{14} = 3.152 \times 10^{15}\text{ FLOPs/s}$（$3.152\text{ PFLOPs/s}$）。</li>
+<li>模型参数大小（int8，1 B/param）：$30 \times 10^9\text{ Bytes} = 30\text{ GB}$。</li>
+<li>单条序列 KV Cache 大小：$100 \times 10^3 \times 8192 \approx 8.192 \times 10^8\text{ Bytes} \approx 819\text{ MB}$。</li>
+<li>W8A16 临界批次：$B_{\text{crit}} = 240 / 2 = 120$。</li>
+</ul>
+<p><strong>第二步：计算 $B = 4$（$4 < 120$，全带宽受限）</strong></p>
+<p>\[
+T_{\text{step}}(B=4) = \frac{4 \times 819 \times 10^6 + 30 \times 10^9}{16 \times 8.2 \times 10^{11}} = \frac{33.28 \times 10^9}{1.312 \times 10^{13}} \approx \mathbf{2.54\text{ ms}}
+\]</p>
+<p><strong>第三步：计算 $B = 256$（$256 > 120$，MLP 转为计算受限，Attention 仍带宽受限）</strong></p>
+<p>\[
+T_{\text{attn}} = \frac{256 \times 819 \times 10^6}{16 \times 8.2 \times 10^{11}} \approx 15.98\text{ ms}, \qquad T_{\text{mlp}} = \frac{2 \times 256 \times 30 \times 10^9}{16 \times 1.97 \times 10^{14}} \approx 4.87\text{ ms}
+\]</p>
+<p>\[
+T_{\text{step}}(B=256) = 15.98 + 4.87 \approx \mathbf{20.85\text{ ms} \approx 21\text{ ms}}
+\]</p>
+<p>注意：在 $B=256$ 时，KV Cache 读取耗时（16 ms）已超过 MLP 计算耗时（4.9 ms）的 3 倍！</p>
+</div></details>
+<p>上述公式勾勒出一条清晰的<strong>吞吐量-延迟帕累托前沿（Pareto Frontier）</strong>：Batch 越小延迟越低但成本越高；Batch 越大成本越低但延迟越高。下图出自 Google DeepMind 的经典推理论文 ESTI<a class="cite-ref" href="#ref-esti" title="Efficiently scaling Transformer inference">[Pope et al., 2022]</a>：</p>
+<figure class="book-figure"><img src="../../assets/img/latency-cost.png" alt="图 3：PaLM 系列模型的成本（吞吐量倒数）与延迟帕累托前沿。芯片数（C）与批次大小（B）共同沿前沿移动；例外是绿点（PaLM 540B, C:32 B:16），因 HBM 容量不足无法容纳更大 Batch 导致吞吐受损。注意吞吐在 $B" loading="lazy" /><figcaption><b>图 3：</b>PaLM 系列模型的成本（吞吐量倒数）与延迟帕累托前沿。芯片数（C）与批次大小（B）共同沿前沿移动；例外是绿点（PaLM 540B, C:32 B:16），因 HBM 容量不足无法容纳更大 Batch 导致吞吐受损。注意吞吐在 $B > 240$ 后趋平；int8 权重优化了前沿，但未提高最大 bf16 吞吐上限。</figcaption></figure>
+<p class="takeaway"><strong>黄金法则：</strong>追求生成吞吐时，尽量将单模型副本批次推至临界值 $B_{\text{crit}}$（120 或 240），必要时扩大拓扑换取 HBM 容量；追求极低延迟时，缩小 Batch 或增加模型分片路数，以吞吐换时间。</p>
+<details class="problem-details"><summary>从硬件角度来看，这一结论还有一些需要注意的细微之处。点击查看补充说明。</summary><div class="details-body"><p>以上屋顶线模型是理想化的理论边界。真实系统中的拐点往往更平滑，主要原因有三：</p>
+<ol>
+<li><strong>计算与 HBM 读取无法 100% 重叠</strong>：编译器（如 XLA）调度并非绝对完美，尤其在细碎算子边界存在微小的流水气泡。</li>
+<li><strong>分片模型中的 ICI 通信重叠受限</strong>：在多卡张量并行下，XLA 常常难以把矩阵乘里的 ICI 集合通信与 FLOPs 完全重叠，因此线性层往往在 $\text{BS} > 32$ 附近就开始显现额外延迟惩罚。</li>
+<li><strong>正因重叠不完美</strong>：即使超过理论 $B_{\text{crit}}$，继续适度增大 Batch 仍可能榨出少量额外吞吐，但上述公式仍是最精准的一阶决策依据。</li>
+</ol>
+</div></details>
+<hr>
+<h2 id="03-显存账本与-llama-2-13b-延迟-吞吐建模"><span class="step-badge">03</span> 显存账本与 LLaMA 2-13B 延迟-吞吐建模</h2>
+<p>算清带宽与 FLOPs 后，我们必须核对<strong>显存容量账本</strong>。以 <strong>LLaMA 2-13B</strong> 为基准，逐项清点推理显存占用：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">超参数</th>
+<th style="text-align:left">符号与含义</th>
+<th style="text-align:right">数值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">层数</td>
+<td style="text-align:left">$L$ (<code>num_layers</code>)</td>
+<td style="text-align:right">40</td>
+</tr>
+<tr>
+<td style="text-align:left">隐藏维度</td>
+<td style="text-align:left">$D$ (<code>d_model</code>)</td>
+<td style="text-align:right">5,120</td>
+</tr>
+<tr>
+<td style="text-align:left">FFW 中间维度</td>
+<td style="text-align:left">$F$ (<code>ffw_dimension</code>)</td>
+<td style="text-align:right">13,824</td>
+</tr>
+<tr>
+<td style="text-align:left">Query 头数</td>
+<td style="text-align:left">$N$ (<code>num_heads</code>)</td>
+<td style="text-align:right">40</td>
+</tr>
+<tr>
+<td style="text-align:left">KV 头数</td>
+<td style="text-align:left">$K$ (<code>num_kv_heads</code>)</td>
+<td style="text-align:right">40</td>
+</tr>
+<tr>
+<td style="text-align:left">单头维度</td>
+<td style="text-align:left">$H$ (<code>qkv_dim</code>)</td>
+<td style="text-align:right">128</td>
+</tr>
+<tr>
+<td style="text-align:left">词表大小</td>
+<td style="text-align:left">$V$ (<code>num_embeddings</code>)</td>
+<td style="text-align:right">32,000</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>1. 模型参数清点（总计 13.0B）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">参数项</th>
+<th style="text-align:left">计算公式</th>
+<th style="text-align:left">元素数量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FFW 参数</strong></td>
+<td style="text-align:left">$D^2 \times \text{ffw\_multiplier} \times 3\text{（SwiGLU gate/up/down）} \times L$</td>
+<td style="text-align:left">$5120 \times 5120 \times 2.7 \times 3 \times 40 = \mathbf{8.5 \times 10^9}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>注意力参数</strong></td>
+<td style="text-align:left">$[2(W_Q, W_O) \cdot D \cdot N \cdot H + 2(W_K, W_V) \cdot D \cdot K \cdot H] \times L$</td>
+<td style="text-align:left">$(2 \cdot 5120 \cdot 40 \cdot 128 + 2 \cdot 5120 \cdot 40 \cdot 128) \times 40 = \mathbf{4.2 \times 10^9}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>词表参数</strong></td>
+<td style="text-align:left">$2\text{（输入/输出词嵌入）} \times V \times D$</td>
+<td style="text-align:left">$2 \times 32000 \times 5120 = \mathbf{0.3 \times 10^9}$</td>
+</tr>
+</tbody>
+</table></div>
+<div class="compare-grid">
+<div class="compare-card"><h4>训练显存结构（TB 级重压）</h4>
+<ul>
+<li>bf16 权重 + fp32 主权重 + AdamW 一/二阶矩 + 梯度 $\approx 16\text{ B/param} \approx \mathbf{208\text{ GB}}$（仅 bf16 权重+fp32 优化器亦达 ~100 GB）。</li>
+<li>反向传播所需激活值与梯度检查点动辄达到<strong>数 TB</strong>。</li>
+</ul>
+</div>
+<div class="compare-card"><h4>推理显存结构（权重 + KV 双主导）</h4>
+<ul>
+<li><strong>无优化器、无梯度</strong>：bf16 权重仅占 <strong>26 GB</strong>（量化后更小）。</li>
+<li><strong>激活显存几乎可忽略</strong><button type="button" class="fn-ref" data-fn="4" aria-label="注释 4">[4]</button><span class="fn-inline" id="fn-inline-4" hidden><strong>[注 4]</strong> 尤其得益于 Flash Attention，它避免了将巨大的注意力矩阵实体化到显存中。</span>：预填充 8k token 单层激活仅 $8192 \times 5120 \times 2\text{ B} \approx \mathbf{80\text{ MB}}$，且超长上下文可分块预填充（chunked prefill）。</li>
+<li><strong>真正的显存黑洞</strong>：随 Batch 与序列长度双线性膨胀的 <strong>KV Cache</strong>。</li>
+</ul>
+</div>
+</div>
+<p><strong>2. KV Cache 显存公式</strong></p>
+<div class="formula-card"><p class="box-label">核心公式 · 单条序列 KV 缓存体积</p>
+<p>\[
+\text{KV Cache Size} = 2 \cdot b_{\text{kv}} \cdot L \cdot K \cdot H \cdot T
+\]</p>
+<p>其中系数 $2$ 对应 Key 和 Value 两个张量，$b_{\text{kv}}$ 为每元素字节数（bf16 取 2，int8/fp8 取 1）。代入 LLaMA 2-13B（$T = 8192$，bf16）：</p>
+<p>\[
+8192\,(T) \times 40\,(K) \times 128\,(H) \times 40\,(L) \times 2\text{ B} \times 2 = \mathbf{6.7\text{ GB / 序列}}
+\]</p>
+<p><strong>只需 4 条 8k 序列，KV Cache（26.8 GB）就反超整个模型权重（26 GB）！</strong></p>
+</div>
+<h3 id="llama-2-13b-在-8tpu-v5e-上的定量对比mha-vs-15-gqa">LLaMA 2-13B 在 8×TPU v5e 上的定量对比：MHA vs 1:5 GQA</h3>
+<p>8 颗 TPU v5e 的硬件总预算为：<strong>128 GiB HBM</strong>、<strong>6.5 TiB/s 聚合带宽</strong>（0.82 TiB/s × 8）、<strong>1600 TFLOPs/s 算力</strong>。在 $S=8192$、bf16 精度下，对比原生 MHA（$K=40$）与采用 1:5 <a href="#tricks-for-improving-generation-throughput-and-latency">GQA/GMQA</a>（保持参数量不变，$K=8$，KV 缓存缩小 5 倍）的理论极限：</p>
+<p><strong>场景 A：原生 MHA（$K=40$，单条 KV = 6.7 GiB）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">批次大小（Batch Size）</th>
+<th style="text-align:right">1</th>
+<th style="text-align:right">8</th>
+<th style="text-align:right">16</th>
+<th style="text-align:right">32</th>
+<th style="text-align:right">64</th>
+<th style="text-align:right">240</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">KV 缓存显存 (GiB)</td>
+<td style="text-align:right">6.7</td>
+<td style="text-align:right">53.6</td>
+<td style="text-align:right">107.2</td>
+<td style="text-align:right">214.4</td>
+<td style="text-align:right">428.8</td>
+<td style="text-align:right">1608</td>
+</tr>
+<tr>
+<td style="text-align:left">总显存 (GiB)</td>
+<td style="text-align:right">32.7</td>
+<td style="text-align:right">79.6</td>
+<td style="text-align:right">133.2 <em>(OOM)</em></td>
+<td style="text-align:right">240.4 <em>(OOM)</em></td>
+<td style="text-align:right">454.8 <em>(OOM)</em></td>
+<td style="text-align:right">1634 <em>(OOM)</em></td>
+</tr>
+<tr>
+<td style="text-align:left">理论单步耗时 (ms)</td>
+<td style="text-align:right">4.98</td>
+<td style="text-align:right">12.13</td>
+<td style="text-align:right">20.30</td>
+<td style="text-align:right">36.65</td>
+<td style="text-align:right">69.33</td>
+<td style="text-align:right">249.09</td>
+</tr>
+<tr>
+<td style="text-align:left">理论吞吐量 (tokens/s)</td>
+<td style="text-align:right">200.61</td>
+<td style="text-align:right">659.30</td>
+<td style="text-align:right">787.99</td>
+<td style="text-align:right">873.21</td>
+<td style="text-align:right">923.13</td>
+<td style="text-align:right">963.53</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>场景 B：1:5 GQA（$K=8$，单条 KV = 1.34 GiB，缩小 5×）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">批次大小（Batch Size）</th>
+<th style="text-align:right">1</th>
+<th style="text-align:right">8</th>
+<th style="text-align:right">16</th>
+<th style="text-align:right">32</th>
+<th style="text-align:right">64</th>
+<th style="text-align:right">240</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">KV 缓存显存 (GiB)</td>
+<td style="text-align:right">1.34</td>
+<td style="text-align:right">10.72</td>
+<td style="text-align:right">21.44</td>
+<td style="text-align:right">42.88</td>
+<td style="text-align:right">85.76</td>
+<td style="text-align:right">321.6</td>
+</tr>
+<tr>
+<td style="text-align:left">总显存 (GiB)</td>
+<td style="text-align:right">27.34</td>
+<td style="text-align:right">36.72</td>
+<td style="text-align:right">47.44</td>
+<td style="text-align:right">68.88</td>
+<td style="text-align:right"><strong>111.76</strong> <em>(可装下!)</em></td>
+<td style="text-align:right">347.6</td>
+</tr>
+<tr>
+<td style="text-align:left">理论单步耗时 (ms)</td>
+<td style="text-align:right">4.17</td>
+<td style="text-align:right">5.60</td>
+<td style="text-align:right">7.23</td>
+<td style="text-align:right">10.50</td>
+<td style="text-align:right">17.04</td>
+<td style="text-align:right">52.99</td>
+</tr>
+<tr>
+<td style="text-align:left">理论吞吐量 (tokens/s)</td>
+<td style="text-align:right">239.94</td>
+<td style="text-align:right">1,429.19</td>
+<td style="text-align:right">2,212.48</td>
+<td style="text-align:right">3,047.62</td>
+<td style="text-align:right"><strong>3,756.62</strong></td>
+<td style="text-align:right"><strong>4,529.34</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>对比洞察</strong>：在 MHA 下，128 GiB HBM 连 $B=16$ 都装不下；且即使不考虑 OOM，吞吐从 $B=16$（788 tok/s）翻 15 倍到 $B=240$（964 tok/s）仅多赚 22%（完全被 KV 带宽墙锁死！）。而把 KV 缩小 5 倍后，128 GiB 显存轻松容纳 $B=64$，延迟、最大批次与极限吞吐（<strong>4,529 tok/s，提升 4.7×</strong>）全面跃升！正因如此，现代模型如 LLaMA-3 8B 标配了 32 Q 头 + 8 KV 头的 GQA（<a href="https://huggingface.co/MaziyarPanahi/Llama-3-13B-Instruct-v0.1/blob/dfdeb40bdb2c149dfa399ea2be0d56eb120f0831/config.json">配置来源</a>）。</p>
+<p class="takeaway"><strong>核心要点：</strong>除了模型参数，KV Cache 体积对推理性能（最大并发、单步延迟与吞吐天花板）起决定性作用。必须综合运用架构级与运行时优化死死压低 KV 开销。</p>
+<p>现在你可以亲自动手调试 <strong>LLaMA 3-70B</strong> 在 8×TPU v5e 上的精度（bf16 / int8 / int4）、并发 Batch 与上下文长度，亲眼验证权重带宽、KV 带宽与 128 GB OOM 红线之间的动态博弈：</p>
+<div class="interactive-widget" data-widget="inference-sim"></div>
+<hr>
+<h2 id="tricks-for-improving-generation-throughput-and-latency"><span class="step-badge">04</span> 提升生成阶段吞吐量与延迟的核心技巧</h2>
+<p>自原始 Transformer 论文（<a href="https://arxiv.org/abs/1706.03762">Attention is All You Need</a>）提出以来，业界沉淀了五大直击 KV Cache 与带宽瓶颈的优化武器，涵盖<strong>模型架构改造</strong>与<strong>运行时系统优化</strong>两个层面：</p>
+<h3 id="41-分组多查询注意力gqa-gmqa-mqa">4.1 分组多查询注意力（GQA / GMQA / MQA）</h3>
+<p>减少 KV 头数 $K$，令每组 $G = N/K$ 个 Query 头共享同一组 $K, V$ 头（极限 $K=1$ 即 MQA）。这带来双重红利：</p>
+<ol>
+<li><strong>KV 缓存体积与带宽同步缩小 $G\times$</strong>，而模型质量几乎无损。</li>
+<li><strong>解码注意力算术强度提高 $G\times$</strong>（由 $\approx 1$ 升至 $\approx G$，详见<a href="../transformers/">第 4 部分</a>习题 4）。</li>
+</ol>
+<figure class="book-figure"><img src="../../assets/img/gmqa.png" alt="图 4：MHA（1:1）、GQA/GMQA（多 Q 头分组共享 KV）与 MQA（所有 Q 头共享单 KV 头）结构对比。" loading="lazy" /><figcaption><b>图 4：</b>MHA（1:1）、GQA/GMQA（多 Q 头分组共享 KV）与 MQA（所有 Q 头共享单 KV 头）结构对比。</figcaption></figure>
+<h3 id="42-局部注意力交替local-sliding-window与跨层-kv-共享">4.2 局部注意力交替（Local / Sliding Window）与跨层 KV 共享</h3>
+<ul>
+<li><strong>交替局部注意力（Local Attention）</strong>：部分层仅关注最近固定窗口长度 $W$（掩码呈对角带状），使这些层的 KV Cache 上限被封顶在 $W$。当上下文 $S \gg W$ 时，将局部层与全局层交替混排可大幅削减总 KV 占用与带宽读取。</li>
+<li><strong>跨层共享 KV（Cross-Layer KV Sharing）</strong>：多个相邻层复用同一份 KV 缓存。需要注意一个关键硬件细节：跨层共享确实能<strong>减少 HBM 容量占用</strong>（支撑更大 Batch、更多前缀缓存与更低网络传输量），但在执行相邻层计算时，如果片上 SRAM 装不下整条长 KV，仍需多次从 HBM 重读，<strong>因此未必直接降低单步延迟</strong>。</li>
+</ul>
+<figure class="book-figure"><img src="../../assets/img/kv-sharing.png" alt="图 5：左图：标准多层全全局注意力。右图：全局/局部窗口交替并结合相邻层 KV 共享的架构设计。来源：Character.ai 博客。" loading="lazy" /><figcaption><b>图 5：</b><b>左图：</b>标准多层全全局注意力。<b>右图：</b>全局/局部窗口交替并结合相邻层 KV 共享的架构设计。来源：<a href="https://research.character.ai/optimizing-inference/?ref=blog.character.ai">Character.ai 博客</a>。</figcaption></figure>
+<h3 id="43-权重量化与-kv-缓存量化quantization">4.3 权重量化与 KV 缓存量化（Quantization）</h3>
+<p>推理对数值精度的容忍度远高于训练，即便未做量化感知训练（QAT），训练后量化（PTQ）将权重与 KV 压至 int8、fp8 乃至 int4 通常也能保持优异效果。量化同时撬动三大杠杆：</p>
+<ul>
+<li><strong>带宽翻倍</strong>：权重与 KV 字节数减半/减至 $1/4$，带宽受限期的单步延迟同步缩短。</li>
+<li><strong>降低算力拐点</strong>：W8A16 / W4A16 将 $B_{\text{crit}}$ 从 240 压低至 120 / 60，中小批次即可逼近算力屋顶。</li>
+<li><strong>释放 HBM 容量</strong>：腾出显存装下更高并发 Batch 与更长上下文。</li>
+</ul>
+<h3 id="44-不规则读取与分页注意力ragged-reads-amp-pagedattention">4.4 不规则读取与分页注意力（Ragged Reads &amp; PagedAttention）</h3>
+<p>静态预分配最大长度（如一律按 8k 分配）会造成惊人的显存碎片与无效读取。运行时优化分为两级：</p>
+<ul>
+<li><strong>不规则 HBM 读取（Ragged Reads）</strong>：定制 FlashAttention 核函数，按每条序列实际有效长度动态索引，跳过所有 padding 区域的 HBM 读取。</li>
+<li><strong>分页注意力（PagedAttention）</strong><a class="cite-ref" href="#ref-paged" title="Efficient memory management for large language model serving with PagedAttention">[Kwon et al., 2023]</a>：以 <strong>vLLM</strong> 为代表，将操作系统的<strong>虚拟内存分页机制</strong>引入 KV Cache 管理——将每条序列的逻辑 KV 空间切分为固定大小（如 16 tokens）的块（Block/Page），通过<strong>块表（Block Table）</strong>映射到物理 HBM 中不连续的空闲页帧。
+<ul>
+<li><strong>零内部/外部碎片</strong>：显存按需逐页动态分配，平均碎片率从静态分配的 $>60\%$ 骤降至 $<4\%$。</li>
+<li><strong>写时复制（Copy-on-Write）</strong>：共享系统提示词或多路束搜索（Beam Search）可直接复用同一批物理 KV 页，仅在分支分叉时拷贝单页。</li>
+<li><strong>架构无关</strong>：纯运行时优化，无需重训模型。</li>
+</ul>
+</li>
+</ul>
+<figure class="book-figure img-small"><img src="../../assets/img/paged-attention.png" alt="图 6：生成阶段，单个新 token（&quot;forth&quot;）通过页表索引对物理不连续的多个 KV 页执行注意力计算，彻底消除填充浪费。摘自 PagedAttention 论文。" loading="lazy" /><figcaption><b>图 6：</b>生成阶段，单个新 token（&quot;forth&quot;）通过页表索引对物理不连续的多个 KV 页执行注意力计算，彻底消除填充浪费。摘自 <a href="https://arxiv.org/pdf/2309.06180">PagedAttention 论文</a>。</figcaption></figure>
+<p class="takeaway"><strong>宏观视野：</strong>将 GQA + 局部/跨层共享 + 量化 + PagedAttention 组合叠加，可将 KV 缓存开销相对经典 MHA Transformer 压缩<strong>一个数量级以上</strong>，直接带来推理成本的数量级下降。</p>
+<hr>
+<h2 id="05-在多张加速器上分布式执行推理"><span class="step-badge">05</span> 在多张加速器上分布式执行推理</h2>
+<p>当模型权重或并发 KV Cache 超出单卡 HBM，或需要聚合多卡带宽压低延迟时，必须跨多卡分布式推理。沿用<a href="../training/">第 5 部分</a>的记法，Prefill 与 Decode 的并行策略截然不同。</p>
+<h3 id="51-预填充prefill的分片策略">5.1 预填充（Prefill）的分片策略</h3>
+<p>从屋顶线角度看，<strong>Prefill 等同于单次前向训练</strong>——几乎所有训练并行策略（Megatron 张量并行、序列并行、流水线并行甚至 FSDP）都完全适用，唯一区别是要把算出的 $K, V$ 留存下来。</p>
+<p><strong>单序列 Prefill 通用分片法则：</strong></p>
+<ol>
+<li><strong>先用张量并行（TP / Megatron）</strong>：沿隐藏维 $F$ 与注意力头维 $N$ 分片，一直扩展到触发 ICI 通信墙（单轴约为 $F / 2200$，通常 4–8 路），并借助集合矩阵乘（Collective Matmul）重叠通信与计算。</li>
+<li><strong>超限后叠加密集序列并行（Sequence Parallelism）</strong>：沿序列维 $S$ 切分，用 <strong>Ring Attention</strong> 重叠跨卡 KV 传递与局部注意力计算；长上下文下通信开销占比极低。</li>
+</ol>
+<p class="takeaway"><strong>Prefill 分片铁律：</strong>先张量并行直至触及 ICI 拐点（4–8 路），超长上下文再加序列并行。</p>
+<hr>
+<h3 id="52-生成decode的分片策略">5.2 生成（Decode）的分片策略</h3>
+<p>Decode 面临小 Batch + 严延迟 SLA + 重带宽瓶颈三重夹击，直接判了三种训练常用策略的“死刑”：</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>三种禁用策略</h4>
+<ol>
+<li><strong>严禁 FSDP</strong>：从 HBM 读权重已经卡带宽，通过比 HBM 慢一个数量级的 ICI 每步 AllGather 权重是灾难性的。<button type="button" class="fn-ref" data-fn="5" aria-label="注释 5">[5]</button><span class="fn-inline" id="fn-inline-5" hidden><strong>[注 5]</strong> 训练结束后忘了把 FSDP 关掉，是导致推理性能暴跌一个数量级的常见低级失误。</span> <strong>铁律：永远搬运极小的激活，绝不搬运庞大的权重与 KV！</strong></li>
+<li><strong>无需模型内 Data Parallel</strong>：DP 在每卡复制完整权重，不降低单请求延迟，严格劣于直接部署多个独立小规模副本。<button type="button" class="fn-ref" data-fn="6" aria-label="注释 6">[6]</button><span class="fn-inline" id="fn-inline-6" hidden><strong>[注 6]</strong> 这里的意思是，用较小的批次大小启动多个独立的模型服务实例。在模型层面做数据并行严格更差。</span></li>
+<li><strong>无序列维可切</strong>：Decode 步 $T=1$，无法对输入激活做序列并行。</li>
+</ol>
+</div>
+<div class="compare-card"><h4>唯一正解：深度张量并行（Model Parallelism）</h4>
+<ul>
+<li>沿隐藏维 $F$ 对 MLP 权重 $W_{\text{in}}, W_{\text{out}}$ 做 Megatron 分片；沿头维对 $W_Q, W_O$ 分片（$W_K, W_V$ 体积很小，当分片路数超过 $K$ 时直接复制比强行切分更划算）。</li>
+<li><strong>核心惊喜</strong>：在训练中，TP 路数受限于 <strong>FLOPs-ICI 拐点</strong>（4–8 路）；但在带宽受限的 Decode 中，<strong>我们可以大幅突破 8 路限制</strong>，持续加卡以聚合更多 HBM 带宽压低单步延迟！</li>
+</ul>
+</div>
+</div>
+<h4>推导：Decode 阶段张量并行的真正 ICI 上限</h4>
+<p>在内存带宽受限的 Decode 阶段，FLOPs 早已不是瓶颈，我们只需确保 <strong>ICI 激活通信时间不超过 HBM 权重加载时间</strong>（$T_{\text{ICI comms}} \le T_{\text{HBM comms}}$）。考虑一层 MLP 的 $W_{\text{in}}[D, F_Y]$（$Y$ 路分片，bf16）：</p>
+<ul>
+<li><strong>单卡 HBM 加载权重耗时</strong>：读取 $[D, F/Y]$ 共 $2DF / Y$ 字节，耗时：</li>
+</ul>
+<p>\[
+T_{\text{HBM comms}} = \frac{2DF}{Y \cdot W_{\text{hbm}}}
+\]</p>
+<ul>
+<li><strong>跨 $Y$ 卡 ICI AllReduce 激活耗时</strong>：输出激活 $[B, D]$ 共 $2BD$ 字节；双向环 AllReduce 通信量 $= 2 \times \frac{2BD}{2} = 2BD$ 字节/单向链路（按有效带宽 $W_{\text{ici}}$ 计）：</li>
+</ul>
+<p>\[
+T_{\text{ICI comms}} = \frac{2BD}{W_{\text{ici}}}
+\]</p>
+<p>令 $T_{\text{ICI comms}} > T_{\text{HBM comms}}$ 求解通信开始反超带宽的临界分片路数 $Y_{\max}$：</p>
+<div class="formula-card"><p class="box-label">核心公式 · Decode 深度张量并行上限</p>
+<p>\[
+\frac{2BD}{W_{\text{ici}}} > \frac{2DF}{Y \cdot W_{\text{hbm}}} \iff \frac{W_{\text{hbm}}}{W_{\text{ici}}} > \frac{F}{Y \cdot B} \iff Y > \frac{F}{B \cdot \beta}, \qquad \beta = \frac{W_{\text{hbm}}}{W_{\text{ici}}}
+\]</p>
+<p>在 TPU v5e / v6e 上，$\beta = W_{\text{hbm}} / W_{\text{ici}} \approx 8$。以 $F = 16{,}384, B = 32$ 为例：</p>
+<p>\[
+Y_{\max} = \frac{16{,}384}{32 \times 8} = \mathbf{64\text{ 路模型并行！}}
+\]</p>
+<p>这意味着小 Batch 解码下，最多可横向扩展至 <strong>64 路张量并行</strong>持续榨取聚合 HBM 带宽降低延迟，而单卡吞吐几乎无损（前提是 KV Cache 也能完整 64 路切分）。</p>
+</div>
+<hr>
+<h3 id="53-对-kv-缓存进行多维分片">5.3 对 KV 缓存进行多维分片</h3>
+<p>既然 KV Cache 是注意力延迟的首要来源，我们绝不能在卡间复制 KV 缓存。但 GQA 模型的 KV 头数 $K$ 很小（例如 $K=8$），纯按头维分片最多只能切 $K$ 路！当模型并行总路数 $Y \cdot Z > K$ 时，如何把 KV Cache 继续打散到全部芯片？</p>
+<ol>
+<li><strong>头维 + 批次维二维混合分片（$\text{KV}[2, B_Z, S, K_Y, H]$）</strong>：先沿头维切满 $Y = K$ 路，再将剩余轴 $Z$ 用来沿 <strong>Batch 维度</strong>切分 KV 缓存！为此，每层注意力只需在激活上插入两次轻量级 <strong>AllToAll</strong>——计算前将 $Q$ 从模型分片重排为批次分片，计算后再将 $O$ 重排回模型分片。</li>
+</ol>
+<figure class="book-figure"><img src="../../assets/img/esta-figure.png" alt="图 7：注意力分片对比：(a) 纯头维模型分片下的 MHA；(b) GQA/MQA 下对 KV Cache 实行头+批次混合分片，利用两次轻量级激活 AllToAll 在模型分片与批次分片间无痛切换。" loading="lazy" /><figcaption><b>图 7：</b>注意力分片对比：(a) 纯头维模型分片下的 MHA；(b) GQA/MQA 下对 KV Cache 实行头+批次混合分片，利用两次轻量级激活 AllToAll 在模型分片与批次分片间无痛切换。</figcaption></figure>
+<details class="problem-details"><summary>点击查看完整算法！</summary><div class="details-body"><p>下面给出沿 $Y$（KV 头维）与 $Z$（批次/Q 头组内维）两轴并行计算的完整注意力算法。令 $M = N / K$ 为每组 KV 头对应的 Q 头数（注意这里 $K$ 既作键张量名，下标 $K_Y$ 也表示 KV 头维度）：</p>
+<div class="algorithm"><ol>
+<li>X[B, D] = ...（来自上一层的未分片激活）</li>
+<li>K[B<sub>Z</sub>, S, K<sub>Y</sub>, H], V[B<sub>Z</sub>, S, K<sub>Y</sub>, H] = ...（已有的 KV 缓存，按批次 $Z$ 与头 $Y$ 二维分片）</li>
+<li>Q[B, N<sub>YZ</sub>, H] = X[B, D] * W<sub>Q</sub>[D, N<sub>YZ</sub>, H]</li>
+<li>Q[B<sub>Z</sub>, N<sub>Y</sub>, H] = <strong>AllToAll</strong><sub>Z-&gt;B</sub>(Q[B, N<sub>YZ</sub>, H])</li>
+<li>Q[B<sub>Z</sub>, K<sub>Y</sub>, M, H] = <strong>Reshape</strong>(Q[B<sub>Z</sub>, N<sub>Y</sub>, H])</li>
+<li>O[B<sub>Z</sub>, S, K<sub>Y</sub>, M] = Q[B<sub>Z</sub>, K<sub>Y</sub>, M, H] *<sub>H</sub> K[B<sub>Z</sub>, S, K<sub>Y</sub>, H]</li>
+<li>O[B<sub>Z</sub>, S, K<sub>Y</sub>, M] = <strong>Softmax</strong><sub>S</sub>(O[B<sub>Z</sub>, S, K<sub>Y</sub>, M])</li>
+<li>O[B<sub>Z</sub>, K<sub>Y</sub>, M, H] = O[B<sub>Z</sub>, S, K<sub>Y</sub>, M] *<sub>S</sub> V[B<sub>Z</sub>, S, K<sub>Y</sub>, H]</li>
+<li>O[B, K<sub>Y</sub>, M<sub>Z</sub>, H] = <strong>AllToAll</strong><sub>Z-&gt;M</sub>(O[B<sub>Z</sub>, K<sub>Y</sub>, M, H])</li>
+<li>O[B, N<sub>YZ</sub>, H] = <strong>Reshape</strong>(O[B, K<sub>Y</sub>, M<sub>Z</sub>, H])</li>
+<li>X[B, D] {U<sub>YZ</sub>} = W<sub>O</sub>[N<sub>YZ</sub>, H, D] *<sub>N,H</sub> O[B, N<sub>YZ</sub>, H]</li>
+<li>X[B, D] = <strong>AllReduce</strong>(X[B, D] {U<sub>YZ</sub>})</li>
+</ol>
+<p>这套流程用两次针对极小激活张量 $Q, O$ 的 AllToAll，换来了整个庞大 KV 缓存的 100% 分布式本地驻留与全集群聚合 HBM 带宽！</p>
+</div></div></details>
+<ol start="2">
+<li><strong>序列维分片（Sequence Sharding for KV）</strong>：当并发 Batch 极小（甚至 $B=1$）但上下文极长（如 128k–1M）时，批次维无从切分，此时可沿序列维 $S$ 切分 KV 缓存：先对极小的 $Q$ 向量做一次 AllGather，各卡并行对本地序列段算局部注意力与局部 log-sum-exp（在线 Softmax 统计量），最后跨卡做一次轻量级的 FlashDecoding / FlashAttention 在线归约即可合并出精确结果。</li>
+</ol>
+<p class="takeaway"><strong>Decode 分片铁律：</strong>唯一选择是张量并行变体——搬运小激活，不动大权重与大 KV。大 Batch 做到 $F/\alpha$，小 Batch 可深度扩展至 $F/(B\beta)$；分片超 $K$ 时叠加 KV 批次分片（大 Batch）或 KV 序列分片（长上下文）。</p>
+<hr>
+<h2 id="06-设计现代高吞吐低延迟推理引擎"><span class="step-badge">06</span> 设计现代高吞吐、低延迟推理引擎</h2>
+<p>单算子优化到位后，必须通过系统级的<strong>推理引擎（Serving Engine）</strong>把 Prefill 与 Decode 编排到真实并发流量中，让系统精准锚定在延迟-吞吐帕累托前沿的目标工作点。</p>
+<h3 id="61-三代服务架构的演进">6.1 三代服务架构的演进</h3>
+<h4>第一代：静态整批预填充 + 整批解码（Static Batching）</h4>
+<p>攒齐一批请求 → 统一跑整批 Prefill → 循环整批 Decode，直到批内最长请求结束：</p>
+<figure class="book-figure"><img src="../../assets/img/batched-prefill.png" alt="图 8：最简单的静态批处理引擎：请求攒批后交替执行整批 Prefill 与整批 Decode，直至所有请求结束。" loading="lazy" /><figcaption><b>图 8：</b>最简单的静态批处理引擎：请求攒批后交替执行整批 Prefill 与整批 Decode，直至所有请求结束。</figcaption></figure>
+<p>这种架构仅适合单用户端侧（<code>llama.cpp</code>）或早期原型，上线后会暴露<strong>四大致命硬伤</strong>：</p>
+<ol>
+<li><strong>TTFT 与吞吐死锁耦合</strong>：Prefill 与 Decode 被迫共用同一 Batch Size——Batch 大则 TTFT 暴涨，Batch 小则 Decode 吞吐崩盘。</li>
+<li><strong>尾延迟拖累空槽浪费</strong>：短请求提前生成 <code>&lt;EOS&gt;</code> 后无法释放槽位，必须干等批内最长请求跑完。</li>
+<li><strong>Prefill 严重 Padding 浪费</strong>：批内提示词长短不一，按最大长度补齐白白烧掉大量算力（XLA 等静态图编译器难以跳过无效 FLOPs）。</li>
+<li><strong>分片拓扑冲突</strong>：Prefill 与 Decode 驻留在同一切片上，被迫共用同一套并行策略（或浪费双倍显存存两份权重），两头不讨好。</li>
+</ol>
+<h4>第二代：交错式架构（Interleaved Prefill &amp; Decode）</h4>
+<p>让 Prefill 以 <strong>$B=1$ 独立运行</strong>（单请求本就足够算力受限且零 Padding 浪费），在时间轴上与高并发 Decode 交替调度：</p>
+<figure class="book-figure"><img src="../../assets/img/interleaving.png" alt="图 9：交错式调度架构：Decode 维持大 Batch，空出槽位时立即插队执行 $B=1$ 的 Prefill 补位。" loading="lazy" /><figcaption><b>图 9：</b>交错式调度架构：Decode 维持大 Batch，空出槽位时立即插队执行 $B=1$ 的 Prefill 补位。</figcaption></figure>
+<p>交错式架构在<strong>离线高吞吐批量生成</strong>中表现极佳，但在<strong>在线交互场景</strong>存在严重的<strong>队头阻塞（Head-of-Line Blocking）</strong>：每当新用户 B 触发一次数百毫秒的长上下文 Prefill，整张卡的算力被占满，正在流畅输出的活跃用户 A 瞬间卡顿停顿，造成 TPOT 剧烈抖动（业界常配合 Chunked Prefill 缓解，但仍无法根除资源争抢与分片冲突）。</p>
+<h4>第三代：预填充与解码分离架构（Prefill / Decode Disaggregation）</h4>
+<p>既然 Prefill（算力密集、低 TP 路数、无长驻 KV）和 Decode（带宽密集、高 TP 路数、海量长驻 KV）本质上是两种完全不同的工作负载，终极解法是把它们彻底拆分到<strong>两组独立集群</strong>：Prefill 节点算完 KV Cache 后通过高速网络（ICI / RDMA / InfiniBand）推送给 Decode 节点，由 Decode 节点合批持续吐字（如 JetStream、Splitwise、DistServe、Mooncake 所采用）：</p>
+<figure class="book-figure"><img src="../../assets/img/disaggregation.png" alt="图 10：Prefill/Decode 分离式服务架构：Prefill 集群专注低 TTFT 并通过高速网络传递 KV Cache，Decode 集群专注高并发、低抖动连续解码。" loading="lazy" /><figcaption><b>图 10：</b>Prefill/Decode 分离式服务架构：Prefill 集群专注低 TTFT 并通过高速网络传递 KV Cache，Decode 集群专注高并发、低抖动连续解码。</figcaption></figure>
+<div class="compare-grid">
+<div class="compare-card"><h4>分离架构的三大核心红利</h4>
+<ol>
+<li><strong>大规模低抖动 SLA</strong>：新请求到来立刻在专用 Prefill 节点执行，彻底隔离对正在解码用户的 TPOT 干扰；两类节点池可按实际输入/输出长度比<strong>独立弹性扩缩容</strong>。</li>
+<li><strong>拓扑与分片极致特化</strong>：Prefill 节点配小 TP（如 4 路）高算力机型，Decode 节点配高 TP（如 16–64 路）高 HBM 带宽机型，各取最优。</li>
+<li><strong>释放 Prefill 显存做前缀缓存</strong>：Prefill 节点无需常驻任何正在解码请求的 KV，海量空闲 HBM 可全部投入 Prefix Cache！</li>
+</ol>
+</div>
+<div class="compare-card"><h4>唯一新代价：KV 跨节点传输</h4>
+<ul>
+<li>KV Cache 需经片间/机间网络从 Prefill 传至 Decode。</li>
+<li>算一笔传输账：LLaMA 3-70B（GQA $K=8$, int8）8k 上下文 KV 约 $8192 \times 160\text{ kB} \approx 1.3\text{ GB}$；在 400 Gbps RDMA（50 GB/s）或高速 DCN/ICI 上仅需 <strong>~26 ms</strong>，完全可被分层流水线传输（layer-wise async transfer）掩盖。</li>
+<li>这也再次凸显了 <strong>GQA + KV 量化</strong>对系统通信的双重价值。</li>
+</ul>
+</div>
+</div>
+<p class="takeaway"><strong>在线服务架构铁律：</strong>对延迟敏感且高吞吐的生产服务，应采用 <strong>Prefill/Decode 分离</strong>：Prefill 以 $B=1$ 专用运行，Decode 高并发合批执行。</p>
+<hr>
+<h3 id="62-连续批处理continuous-batching-iteration-level-scheduling">6.2 连续批处理（Continuous Batching / Iteration-Level Scheduling）</h3>
+<p>针对静态批处理中“短请求等长请求”的空槽浪费，现代推理引擎全部采用<strong>迭代级连续批处理（Continuous Batching）</strong>。</p>
+<p><strong>量化收益推导</strong>：设批次大小为 $B$，批内请求的输出长度分别为 $L_1, \dots, L_B$，均值为 $\bar{L}$，最大值为 $L_{\max}$。</p>
+<ul>
+<li><strong>静态批处理</strong>：必须等待所有请求完成，总消耗槽位步数为 $B \cdot L_{\max}$，有效生成 token 数为 $B \cdot \bar{L}$，槽位有效利用率仅为：</li>
+</ul>
+<p>\[
+\eta_{\text{static}} = \frac{\sum_{i=1}^{B} L_i}{B \cdot L_{\max}} = \frac{\bar{L}}{L_{\max}}
+\]</p>
+<ul>
+<li><strong>连续批处理</strong>：在<strong>每一个 Decode 步结束后</strong>立即检查 <code>&lt;EOS&gt;</code>，一旦某槽位释放，调度器（Orchestrator）立刻将排队中的新请求插入该槽位，使槽位利用率趋近 $\eta_{\text{cont}} \to 100\%$，理论有效吞吐加速比达：</li>
+</ul>
+<p>\[
+\text{Throughput Speedup} \approx \frac{L_{\max}}{\bar{L}}
+\]</p>
+<p>在真实对话分布中（例如 $\bar{L} = 150, L_{\max} = 1024$），连续批处理单靠消除尾部空槽即可带来 <strong>$5\times \sim 7\times$ 的实测吞吐跃升</strong>！</p>
+<p>引擎实现上只需编译两个独立函数并由调度器编排：</p>
+<ul>
+<li><code>prefill(tokens)</code>：处理变长输入，将新 KV 写入固定容量（最大批大小 × 最大上下文或总页数）的 KV 缓冲池。</li>
+<li><code>generate(kv_buffer)</code>：为缓冲池中所有活跃槽位同步推进 1 个 token，流式返回并即时回收结束槽位。</li>
+</ul>
+<figure class="book-figure"><img src="../../assets/img/continuous-batching.gif" alt="图 11：连续批处理（Continuous Batching）动态调度示意：一旦某条序列生成完毕，新请求立刻无缝填充空闲槽位，彻底消除长尾气泡。" loading="lazy" /><figcaption><b>图 11：</b>连续批处理（Continuous Batching）动态调度示意：一旦某条序列生成完毕，新请求立刻无缝填充空闲槽位，彻底消除长尾气泡。</figcaption></figure>
+<hr>
+<h3 id="63-前缀缓存prefix-caching-radixattention">6.3 前缀缓存（Prefix Caching / RadixAttention）</h3>
+<p>既然 Prefill 已处于算力受限，硬件压榨空间见顶，降低成本的最强路径就是<strong>少做重复 Prefill</strong>。由于自回归因果掩码的严格前缀决定性，<code>[&quot;I&quot;, &quot;like&quot;, &quot;dogs&quot;]</code> 与 <code>[&quot;I&quot;, &quot;like&quot;, &quot;cats&quot;]</code> 在前两个 token 处的 KV Cache 逐比特完全一致——复用前缀缓存可瞬间省去 2/3 算力！</p>
+<p>这在两类高频业务中威力惊人：</p>
+<ol>
+<li><strong>多轮对话（Chatbots）</strong>：每轮追问都在完整历史后严格追加，复用历史 KV 可跳过整段多轮上下文重算。</li>
+<li><strong>系统提示词 / 少样本提示 / Agent 工具定义</strong>：海量请求共享数千 token 的固定前置 prompt，一次计算、全局零成本复用。</li>
+</ol>
+<p><strong>系统落地三大关键设计：</strong></p>
+<ul>
+<li><strong>分层存储（HBM + Host DRAM）</strong>：除用尽 Prefill 节点空闲 HBM 外，还可利用宿主机的海量 CPU DRAM 作为二级缓存（例如一台 8×TPU v5e 宿主机拥有 128 GiB HBM 与约 <strong>450 GiB Host DRAM</strong>）。Host DRAM 带宽虽远不足以直接跑 Decode，但异步回加载前缀缓存仍远快于重新 Prefill。</li>
+<li><strong>亲和性路由（Affinity Routing / Prefix-Aware Routing）</strong>：由于缓存驻留在特定副本本地，网关必须将同一会话或相同前缀的请求路由到同一实例（需在缓存命中率与集群负载均衡间做权衡）。</li>
+<li><strong>LRU 前缀树（Prefix Trie / Radix Tree）</strong>：天然以树状结构组织共享前缀页（与 PagedAttention 物理页无缝融合），并按 LRU 策略淘汰冷前缀。</li>
+</ul>
+<figure class="book-figure"><img src="../../assets/img/prefix-caching-trie.png" alt="图 12：基于 LRU 前缀树（Trie）的 KV 前缀缓存：公共前缀在树根与中间节点仅存储一份物理 KV，大幅节省显存与重复计算。来源：Character.ai 博客。" loading="lazy" /><figcaption><b>图 12：</b>基于 LRU 前缀树（Trie）的 KV 前缀缓存：公共前缀在树根与中间节点仅存储一份物理 KV，大幅节省显存与重复计算。来源：<a href="https://research.character.ai/optimizing-inference/?ref=blog.character.ai">Character.ai 博客</a>。</figcaption></figure>
+<hr>
+<h3 id="64-工业级开源参考google-jetstream">6.4 工业级开源参考：Google JetStream</h3>
+<p>Google 开源的 <a href="https://github.com/google/JetStream">JetStream</a>（以及 <a href="https://github.com/google/jetstream-pytorch">PyTorch 版本</a>）完整落地了上述架构：单个控制器编排分离部署在不同 TPU Slice 上的 Prefill 引擎与 Generate 引擎，内部由三条异步流水线程驱动：</p>
+<ul>
+<li><strong><a href="https://github.com/AI-Hypercomputer/JetStream/blob/c0f83127c16d7861cacc560303a28404c6cbb24c/jetstream/core/orchestrator.py#L499">prefill 线程</a></strong>：接收请求并执行预填充。</li>
+<li><strong><a href="https://github.com/AI-Hypercomputer/JetStream/blob/c0f83127c16d7861cacc560303a28404c6cbb24c/jetstream/core/orchestrator.py#L592">transfer 线程</a></strong>：异步协调将 KV Cache 从 Prefill Slice 传输至 Generate Slice。</li>
+<li><strong><a href="https://github.com/AI-Hypercomputer/JetStream/blob/c0f83127c16d7861cacc560303a28404c6cbb24c/jetstream/core/orchestrator.py#L629">generate 线程</a></strong>：持续执行连续批处理解码并流式输出。</li>
+</ul>
+<p>任何大语言模型只需实现极简的三方法 <a href="https://github.com/google/JetStream/blob/445f1aa8e857d0a09d72618e365daf80723bdf4c/jetstream/engine/engine_api.py#L138">Engine API</a> 即可接入：</p>
+<ol>
+<li><code>prefill</code>：输入 token 序列 $\to$ 输出单条 KV Cache。</li>
+<li><code>insert</code>：将新 KV Cache 写入生成引擎批次缓冲区的空闲槽位。</li>
+<li><code>generate</code>：推进整批活跃 KV Cache 生成一步，并追加单步新 KV。</li>
+</ol>
+<hr>
+<h2 id="07-实战练习题worked-problems"><span class="step-badge">07</span> 实战练习题（Worked Problems）</h2>
+<p>以下 7 道经典工程计算题均基于一个改进版 LLaMA 架构（采用 SwiGLU 与 4:1 GQA），请先独立演算再展开对答案：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">超参数</th>
+<th style="text-align:right">$L$</th>
+<th style="text-align:right">$D$</th>
+<th style="text-align:right">$F$</th>
+<th style="text-align:right">$N$</th>
+<th style="text-align:right">$K$</th>
+<th style="text-align:right">$H$</th>
+<th style="text-align:right">$V$</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>数值</strong></td>
+<td style="text-align:right">64</td>
+<td style="text-align:right">4,096</td>
+<td style="text-align:right">16,384</td>
+<td style="text-align:right">32</td>
+<td style="text-align:right">8</td>
+<td style="text-align:right">256</td>
+<td style="text-align:right">32,128</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>问题 1：</strong> 该模型总参数量是多少？在 int8 精度下，每 token 的 KV 缓存占多少字节？（假设输入与输出词嵌入矩阵共享权重。）</p>
+<details class="problem-details"><summary>点击查看解答。</summary><div class="details-body"><p><strong>第一步：逐模块计算参数量</strong></p>
+<ul>
+<li><strong>SwiGLU MLP 参数</strong>（gate / up / down 三矩阵）：$L \cdot 3DF = 64 \times 3 \times 4096 \times 16384 = 12.885 \times 10^9$</li>
+<li><strong>注意力参数</strong>（$W_Q, W_O$ 各 $D \cdot NH$，$W_K, W_V$ 各 $D \cdot KH$）：$L \cdot 2DH(N + K) = 64 \times 2 \times 4096 \times 256 \times (32 + 8) = 5.369 \times 10^9$</li>
+<li><strong>词表嵌入参数</strong>（输入输出共享，仅计 1 份）：$D \cdot V = 4096 \times 32128 = 0.132 \times 10^9$</li>
+</ul>
+<p>合并总公式并代入：</p>
+<p>\[
+P = L D \left[3F + 2H(N + K)\right] + DV = 64 \times 4096 \times (49152 + 20480) + 4096 \times 32128 \approx \mathbf{18.4 \times 10^9\text{（18.4B）}}
+\]</p>
+<p><strong>第二步：计算 int8（$b_{\text{kv}} = 1$）下每 token 的 KV 缓存大小</strong></p>
+<p>\[
+\text{KV / token} = 2 \cdot b_{\text{kv}} \cdot L \cdot K \cdot H = 2 \times 1 \times 64 \times 8 \times 256 = 262{,}144\text{ Bytes} \approx \mathbf{262\text{ kB / token}}
+\]</p>
+</div></details>
+<hr>
+<p><strong>问题 2：</strong> 在一块 <strong>TPU v5e 4×4 切片</strong>（16 颗芯片，每颗 16 GB HBM）上以全 int8 部署该模型，假设 KV Cache 可完美分片且支持 <strong>128k</strong> 上下文，最多能容纳多大 Batch？如果把 KV 头数降为 $K=1$（MQA）呢？</p>
+<details class="problem-details"><summary>点击查看解答。</summary><div class="details-body"><p><strong>第一步：计算总 HBM 与单条 128k 序列 KV 占用</strong></p>
+<ul>
+<li>切片总 HBM 容量：$16 \times 16\text{ GB} = 256\text{ GB}$。</li>
+<li>扣除 int8 模型权重（18.4 GB）后的可用 KV 显存：$256 - 18.4 = 237.6\text{ GB}$。</li>
+<li>单条 128k 序列 KV 体积：$262\text{ kB} \times 128 \times 10^3 \approx 33.54\text{ GB}$。</li>
+</ul>
+<p><strong>第二步：求最大批次大小</strong></p>
+<p>\[
+B_{\max}(K=8) = \left\lfloor \frac{256\text{ GB} - 18.4\text{ GB}}{33.54\text{ GB}} \right\rfloor = \left\lfloor 7.08 \right\rfloor = \mathbf{7}
+\]</p>
+<p>若将 $K$ 从 8 降至 1（MQA），单条 KV 体积缩小 8 倍至 $4.19\text{ GB}$，最大批次同步放大 8 倍：</p>
+<p>\[
+B_{\max}(K=1) = \left\lfloor \frac{237.6}{4.19} \right\rfloor \approx \mathbf{56}
+\]</p>
+</div></details>
+<hr>
+<p><strong>问题 3：</strong> 若上述 18.4B int8 参数均匀分片在 TPU v5e 4×4 切片上，将全量参数从 HBM 读入 MXU 的理论最短耗时是多少？（即 Decode 单步延迟的权重下界。）</p>
+<details class="problem-details"><summary>点击查看解答。</summary><div class="details-body"><p>16 颗 TPU v5e 的聚合 HBM 带宽为 $16 \times 8.2 \times 10^{11} = 1.312 \times 10^{13}\text{ Bytes/s}$。全量加载 $18.4 \times 10^9\text{ Bytes}$ 参数耗时为：</p>
+<p>\[
+T_{\text{weight}} = \frac{18.4 \times 10^9}{16 \times 8.2 \times 10^{11}} \approx \mathbf{1.40\text{ ms}}
+\]</p>
+</div></details>
+<hr>
+<p><strong>问题 4：</strong> 假设要在 TPU v5e 4×4 切片上用 <strong>int8 FLOPs + int8 参数/激活（W8A8）</strong> 部署该模型，Prefill 与 Decode 应如何设计分片方案？并估算你的方案下 Decode 单步延迟。</p>
+<blockquote>
+<p><strong>思考拆解提示</strong>：① 4×4 TPU v5e 为 2D Torus，拥有 $X=4, Y=4$ 两条独立 ICI 环轴（单向 $45\text{ GB/s/轴}$）；② 检验 int8 下张量并行的 FLOPs-ICI 拐点与小 Batch 下的 $Y_{\max} = F/(B\beta)$；③ 因为总芯片数 $16 > K=8$，Decode 需对 KV Cache 实行 <strong>8 路头分片 + 2 路批次分片</strong>（或长上下文下 2 路序列分片），并别忘了叠加 64 层的 ICI 通信与 KV 读取耗时！</p>
+</blockquote>
+<hr>
+<p><strong>问题 5（MoE 混合专家推理建模）：</strong> 将上述稠密模型改造为 MoE：每层 FFW 复制为 $E=16$ 个专家，每个 token 路由至其中 $k=2$ 个专家并加权求和。求：</p>
+<ol>
+<li>总参数量与激活参数量（单 token 实际调用的参数量）？</li>
+<li>在 TPU v5e（bf16）上达到计算受限所需的临界批次大小？</li>
+<li>每 token 的 KV 缓存大小？</li>
+<li>处理 $T$ 个 token 一次前向传播的 FLOPs？</li>
+</ol>
+<details class="problem-details"><summary>点击查看解答。</summary><div class="details-body"><p><strong>(1) 总参数量 vs 激活参数量</strong></p>
+<ul>
+<li><strong>总参数量</strong>：每层 FFW 膨胀 $E=16$ 倍（$3EDF$），注意力与词表不变：</li>
+</ul>
+<p>\[
+P_{\text{total}} = 64 \times 4096 \times \left[3 \times 16 \times 16384 + 2 \times 256 \times (32 + 8)\right] + 4096 \times 32128 \approx \mathbf{212 \times 10^9\text{（212B，约增 12×）}}
+\]</p>
+<ul>
+<li><strong>激活参数量</strong>：每 token 仅激活 $k=2$ 个专家：</li>
+</ul>
+<p>\[
+P_{\text{active}} = 64 \times 4096 \times \left[3 \times 2 \times 16384 + 2 \times 256 \times (32 + 8)\right] + 4096 \times 32128 \approx \mathbf{31.2 \times 10^9\text{（31.2B，增幅不到 2×）}}
+\]</p>
+<p><strong>(2) HBM 屋顶线临界批次大小</strong></p>
+<p>在每一步解码中（假设负载均衡，所有 $E$ 个专家均至少被命中 1 次），仍需从 HBM 加载全部 $E$ 份专家权重，但每个 token 仅贡献 $k$ 份专家的 FLOPs。因此每个权重字节分摊到的计算量缩小了 $E/k$ 倍，临界批次放大 $E/k$ 倍：</p>
+<p>\[
+B_{\text{crit}}^{\text{MoE}} \approx B_{\text{crit}}^{\text{dense}} \cdot \frac{E}{k} = 240 \times \frac{16}{2} = \mathbf{1{,}920\text{ tokens}}
+\]</p>
+<p><em>(这也是 MoE 模型在在线推理中比稠密模型难吃满算力得多的根本数学原因！)</em></p>
+<p><strong>(3) 每 token KV 缓存大小</strong></p>
+<p>MoE 仅修改 FFW，未触动注意力结构，因此 KV 缓存<strong>完全不变</strong>（int8 下仍为 <strong>262 kB / token</strong>）。</p>
+<p><strong>(4) 前向 FLOPs</strong></p>
+<p>由激活参数量决定：</p>
+<p>\[
+\text{FLOPs}(T) \approx 2 \cdot P_{\text{active}} \cdot T = 2 \times 31.2 \times 10^9 \cdot T = \mathbf{62.4 \times 10^9 \cdot T}
+\]</p>
+</div></details>
+<hr>
+<p><strong>问题 6（MoE 专家分片）：</strong> 对上述 MoE 执行专家并行（Expert Sharding），第一层 FFW 权重 <code>[E, D, F]</code> 切分为 <code>[E_Z, D_X, F_Y]</code>（<code>X</code> 仅用于训练期 FSDP）。在 TPU v5e 上推理时：</p>
+<ol>
+<li>在 $Y=8, Z=16$ 的 TPU v5e 8×16 切片（128 卡）上，HBM 权重加载时间是多少？每卡还剩多少空闲 HBM？（分别按 int8 与 bf16 思考。）</li>
+<li>能够装下这个 212B MoE 模型的最小 TPU v5e 切片规模是多大？</li>
+</ol>
+<blockquote>
+<p><strong>核对提示</strong>：128 卡 TPU v5e 总 HBM = $2048\text{ GB}$、聚合带宽 = $104.96\text{ TB/s}$；在 int8 下 212B 权重每卡仅占 $212 / 128 \approx 1.66\text{ GB}$（剩余 ~14.34 GB/卡），HBM 权重读取仅需 <strong>~2.0 ms</strong>；最小能装下 212 GB（int8）的标准 2D 切片为 <strong>16 卡（4×4, 256 GB）</strong>（bf16 424 GB 则需 <strong>32 卡 4×8, 512 GB</strong>）。</p>
+</blockquote>
+<hr>
+<p><strong>问题 7 [2D 权重驻留分片]：</strong> 推导 <a href="https://arxiv.org/pdf/2211.05102">ESTI 论文</a> 提出的<strong>二维权重驻留分片（2D Weight-Stationary Sharding）</strong>（详见附录 B）的 $T_{\text{math}}$ 与 $T_{\text{comms}}$，并证明它在什么芯片规模下严格优于沿 3 轴展开的 1D Megatron 模型并行？</p>
+<p>核心思路：同时沿 $D$ 轴（跨 $X$ 卡）和 $F$ 轴（跨 $YZ$ 卡）把权重矩阵切成近似正方形，使通信量随芯片总数 $N$ 按 $1/\sqrt{N}$ 持续下降：</p>
+<div class="algorithm"><ol>
+<li>In[B, D<sub>X</sub>] = <strong>AllGather</strong><sub>YZ</sub>(In[B, D<sub>XYZ</sub>])</li>
+<li>Tmp[B, F<sub>YZ</sub>] {U<sub>X</sub>} = In[B, D<sub>X</sub>] *<sub>D</sub> W<sub>in</sub>[D<sub>X</sub>, F<sub>YZ</sub>]</li>
+<li>Tmp[B, F<sub>YZ</sub>] = <strong>AllReduce</strong><sub>X</sub>(Tmp[B, F<sub>YZ</sub>] {U<sub>X</sub>})</li>
+<li>Out[B, D<sub>X</sub>] {U<sub>YZ</sub>} = Tmp[B, F<sub>YZ</sub>] *<sub>F</sub> W<sub>out</sub>[F<sub>YZ</sub>, D<sub>X</sub>]</li>
+<li>Out[B, D<sub>XYZ</sub>] = <strong>ReduceScatter</strong><sub>YZ</sub>(Out[B, D<sub>X</sub>] {U<sub>YZ</sub>})</li>
+</ol>
+</div>
+<details class="problem-details"><summary>点击查看解答！</summary><div class="details-body"><p><strong>第一步：写出 $T_{\text{math}}$ 与 $T_{\text{2D comms}}$</strong></p>
+<p>总芯片数 $N = X \cdot Y \cdot Z$，所有计算依然完全均匀分片，因此：</p>
+<p>\[
+T_{\text{math}} = \frac{4BDF}{N \cdot C}
+\]</p>
+<p>逐行核算 3 次集合通信的字节数与有效双向环带宽（设激活为 bf16，2 B/elem；沿 $YZ$ 双轴通信拥有 $2 \times 2 W_{\text{ici}}$ 带宽，沿 $X$ 单轴为 $2 W_{\text{ici}}$ 带宽，AllReduce 代价为 AllGather 的 2 倍）：</p>
+<ol>
+<li>第 1 步 <code>AllGather_{YZ}</code>：汇聚张量 <code>In[B, D_X]</code>，大小 $\frac{2BD}{X}$ 字节，走 $YZ$ 两轴（$2 \times$ 带宽）：$\frac{2BD / X}{2 \cdot W_{\text{ici}}} = \frac{BD}{X \cdot W_{\text{ici}}}$（注：按原书单向基准记作 $\frac{2BD}{2X \cdot W_{\text{ici}}}$）。</li>
+<li>第 3 步 <code>AllReduce_{X}</code>：归约张量 <code>Tmp[B, F_{YZ}]</code>，大小 $\frac{2BF}{YZ}$ 字节，AllReduce 系数 $2\times$，走 $X$ 单轴：$\frac{4BF}{YZ \cdot W_{\text{ici}}}$。</li>
+<li>第 5 步 <code>ReduceScatter_{YZ}</code>：规约散播 <code>Out[B, D_X]</code>，对称于第 1 步：$\frac{2BD}{2X \cdot W_{\text{ici}}}$。</li>
+</ol>
+<p>三项相加得总通信时间：</p>
+<p>\[
+T_{\text{2D comms}} = \frac{2BD}{2X \cdot W_{\text{ici}}} + \frac{4BF}{YZ \cdot W_{\text{ici}}} + \frac{2BD}{2X \cdot W_{\text{ici}}} = \frac{2BD}{X \cdot W_{\text{ici}}} + \frac{4BF}{YZ \cdot W_{\text{ici}}}
+\]</p>
+<p><strong>第二步：完整微积分 / 均值不等式求解最优切分 $(X^*, (YZ)^*)$</strong></p>
+<p>设 $u = X$，则 $YZ = N / u$；记 $r = F / D$（例如 LLaMA-2 取 $r = 4$）。代入上式：</p>
+<p>\[
+T_{\text{2D comms}}(u) = \frac{2BD}{W_{\text{ici}}} \left( \frac{1}{u} + \frac{2r \cdot u}{N} \right)
+\]</p>
+<p>对 $u$ 求导并令导数为零（等价于用均值不等式使两项相等）：</p>
+<p>\[
+\frac{d}{du}\left( \frac{1}{u} + \frac{2r \cdot u}{N} \right) = -\frac{1}{u^2} + \frac{2r}{N} = 0 \implies u^* = X = \sqrt{\frac{N}{2r}}, \qquad (YZ)^* = \frac{N}{u^*} = \sqrt{2rN}
+\]</p>
+<p>将 $X, YZ$ 回代，得到最小通信耗时：</p>
+<p>\[
+T_{\text{2D comms}}^* = \frac{2BD}{W_{\text{ici}}} \cdot 2\sqrt{\frac{2r}{N}} = \frac{\sqrt{32 r}\, BD}{\sqrt{N} \cdot W_{\text{ici}}}
+\]</p>
+<p>当 $r = F/D = 4$ 时，$X = \sqrt{N/8}$，$YZ = \sqrt{8N}$，最小通信耗时为：</p>
+<p>\[
+T_{\text{2D comms}}^* = \frac{\sqrt{128}\, BD}{\sqrt{N} \cdot W_{\text{ici}}} \approx \frac{11.31\, BD}{\sqrt{N} \cdot W_{\text{ici}}}
+\]</p>
+<p><strong>第三步：与 3 轴 1D Megatron 模型并行对比</strong></p>
+<p>常规 1D 模型并行跨 3 条轴做 AllGather + ReduceScatter，通信耗时恒定为 $T_{\text{1D comms}} = \frac{4BD}{3 \cdot W_{\text{ici}}}$（不随 $N$ 衰减）。求解 2D 分片严格更优的条件：</p>
+<p>\[
+\frac{4BD}{3 \cdot W_{\text{ici}}} > \frac{\sqrt{32 (F/D)}\, BD}{\sqrt{N} \cdot W_{\text{ici}}} \iff \sqrt{N} > \frac{3}{4}\sqrt{32 \cdot \frac{F}{D}} \iff N > 32 \cdot \left(\frac{F}{D}\right) \cdot \left(\frac{3}{4}\right)^2
+\]</p>
+<p>代入 $F/D = 4$：</p>
+<p>\[
+N > 128 \times \frac{9}{16} = \mathbf{72\text{ 颗芯片}}
+\]</p>
+<p><strong>核心洞察</strong>：常规 1D 张量并行在 ~20 路左右即撞上常数通信墙；而 2D 权重驻留分片即使落入通信受限区，<strong>总通信耗时仍以 $1/\sqrt{N}$ 随芯片总数持续衰减</strong>！只要超过 72 卡，继续堆卡就能持续换取更低的 Decode 延迟。</p>
+</div></details>
+<hr>
+<h2 id="08-附录-ad实测验证高维分片延迟墙与投机采样"><span class="step-badge">08</span> 附录 A–D：实测验证、高维分片、延迟墙与投机采样</h2>
+<h3 id="附录-a批次大小-gt-240法则在现实中有多准">附录 A：“批次大小 &gt; 240”法则在现实中有多准？</h3>
+<p>前文推导的 $B_{\text{crit}} = 240$ 忽略了一项硬件细节：当 TPU 处于跨卡通信等未打满 HBM 带宽的窗口期时，它可以提前<strong>预取（prefetch）</strong>下一层权重。但整体趋势有多贴近理论？</p>
+<p>在<a href="https://colab.sandbox.google.com/drive/1_6krERgtolH7hbUIo7ewAMLlbA4fqEF8?usp=sharing">原书 Colab 实测</a>中，作者对一个单层 Transformer（$d_{\text{model}} = 8192, d_{\text{ff}} = 32768$，每层 2 次矩阵乘，约 600M 参数并做 4 路分片，理论最小延迟 $\approx 365\,\mu\text{s}$）扫描不同 Batch Size，得到如下实测曲线：</p>
+<figure class="book-figure img-small"><img src="../../assets/img/batch-scaling-latency.png" alt="图 13：实测单层耗时（µs）随 Batch Size 变化曲线。在 $B \approx 240$ 之前，耗时处于近乎平坦的带宽受限平台；越过 240 后转为标准的线性增长（计算受限）。" loading="lazy" /><figcaption><b>图 13：</b>实测单层耗时（µs）随 Batch Size 变化曲线。在 $B \approx 240$ 之前，耗时处于近乎平坦的带宽受限平台；越过 240 后转为标准的线性增长（计算受限）。</figcaption></figure>
+<figure class="book-figure img-small"><img src="../../assets/img/batch-scaling-throughput.png" alt="图 14：实测吞吐量（tokens/µs）曲线：清晰印证了吞吐一路线性攀升至每个数据并行分片约 $B = 240$ 处才彻底饱和。" loading="lazy" /><figcaption><b>图 14：</b>实测吞吐量（tokens/µs）曲线：清晰印证了吞吐一路线性攀升至每个数据并行分片约 $B = 240$ 处才彻底饱和。</figcaption></figure>
+<hr>
+<h3 id="附录-b二维权重驻留分片2d-weight-stationary-sharding">附录 B：二维权重驻留分片（2D Weight Stationary Sharding）</h3>
+<p>在 TPU 的 2D/3D Torus 网格上，当芯片总数非常大时，标准 1D Megatron 仅沿隐藏维 $F$ 切分，会导致单个分片内的 $F/N$ 远小于 $E$（即 $d_{\text{model}}$），权重块变成极度扁长条，激活通信变得极不经济。<a href="https://arxiv.org/pdf/2211.05102">ESTI 论文</a> 提出的<strong>二维权重驻留分片</strong>同时切分 $F$ 维和归约维 $E$，让每张卡持有的权重子块保持接近正方形：</p>
+<figure class="book-figure img-small"><img src="../../assets/img/2d-weight-stationary.png" alt="图 15：1D 权重驻留（纯 Megatron，仅切 $F$ 维）与 2D 权重驻留（同时切 $F$ 维与 $E$ 维，第一层前沿 $yz$ 做 AllGather、层间沿 $x$ 做 ReduceScatter/AllReduce）的结构" loading="lazy" /><figcaption><b>图 15：</b>1D 权重驻留（纯 Megatron，仅切 $F$ 维）与 2D 权重驻留（同时切 $F$ 维与 $E$ 维，第一层前沿 $yz$ 做 AllGather、层间沿 $x$ 做 ReduceScatter/AllReduce）的结构对比。</figcaption></figure>
+<ol>
+<li><strong>一维权重驻留（1D Megatron）</strong>：激活经 AllGather 后完全复制，权重仅沿 $F$ 切分。</li>
+<li><strong>二维权重驻留（2D Weight Stationary）</strong>：权重沿 $F$（$yz$ 轴）与 $E$（$x$ 轴）二维分片，激活沿 $E$ 切分。第一层前先沿 $yz$ 轴 AllGather，层内再沿 $x$ 轴做归约，将大通信拆为两条正交短通信（具体数学收益见问题 7）。</li>
+<li><strong>推广至注意力层</strong>：传统 Megatron 沿 $n_{\text{heads}}$ 切分存在硬上限，将 2D 分片思想迁移到注意力层（同步切分 $n_{\text{heads}}$ 与 $d_{\text{model}}$），即可突破头数上限继续横向扩展。</li>
+</ol>
+<hr>
+<h3 id="附录-c延迟受限的通信latency-bound-communications">附录 C：延迟受限的通信（Latency-Bound Communications）</h3>
+<p>回顾<a href="../sharding/">第 3 部分</a>，在 $|X|$ 颗芯片的 1D 双向环上（单向链路带宽 $W_{\text{ICI}}$，单跳物理延迟 $T_{\min}$），对总大小为 $B_{\text{bytes}}$ 的张量执行一次 AllGather 的总耗时为：</p>
+<p>\[
+T_{\text{total}} = \max\left(\frac{T_{\min} \cdot |X|}{2}, \frac{B_{\text{bytes}}}{W_{\text{ICI}}}\right)
+\]</p>
+<p>当张量很大时，系统落在右侧的<strong>带宽受限区</strong>，加卡时数据量与总带宽同步增长，墙钟时间几乎恒定：</p>
+<figure class="book-figure"><img src="../../assets/img/all-gather.gif" alt="图 16：1D 环上的 AllGather 执行过程。当每跳载荷足够大时耗时由带宽主导；但小批次推理中载荷极小，总耗时退化为逐跳累加的物理延迟。" loading="lazy" /><figcaption><b>图 16：</b>1D 环上的 AllGather 执行过程。当每跳载荷足够大时耗时由带宽主导；但小批次推理中载荷极小，总耗时退化为逐跳累加的物理延迟。</figcaption></figure>
+<p><strong>逐步推导小批次推理何时撞上“通信延迟墙”：</strong></p>
+<p>在 TPU 上，相邻芯片单跳固定延迟约为 $T_{\min} \approx 1\,\mu\text{s}$，单向 ICI 带宽 $W_{\text{ICI}} = 4.5 \times 10^{10}\text{ Bytes/s}$。在一个 $Y$ 路环上，每跳实际传输的分片大小为 $\text{total\_bytes} / Y$。当每跳带宽传输时间小于 $1\,\mu\text{s}$ 时，通信立刻落入<strong>延迟受限区间</strong>：</p>
+<p>\[
+\frac{\text{total\_bytes} / Y}{W_{\text{ICI}}} < 1\,\mu\text{s} \iff \frac{\text{total\_bytes}}{Y} < 4.5 \times 10^{10} \times 10^{-6} = \mathbf{45\text{ kB / 分片}}
+\]</p>
+<ul>
+<li>对于 <strong>8 路 Megatron 分片</strong>（$Y=8$）：触发门槛为 $\text{total\_bytes} < 8 \times 45\text{ kB} = \mathbf{360\text{ kB}}$。</li>
+<li>这在真实解码中极易触发！例如 $B=16, D=8192$、int8 激活的张量总大小仅为 $16 \times 8192 = \mathbf{131\text{ kB}} < 360\text{ kB}$，早已深陷延迟受限区！</li>
+<li>一般地，对 int8 激活（$\text{total\_bytes} = BD$），沿 $Y$ 轴分片触发延迟墙的条件为：</li>
+</ul>
+<p>\[
+\frac{BD}{Y} < 45{,}000 \iff Y > \frac{BD}{45{,}000}
+\]</p>
+<p class="takeaway"><strong>核心要点：</strong>当每分片载荷低于 $W_{\text{ICI}} \cdot T_{\min}$（TPU 上约 45 kB）——即 int8 模型并行路数 $Y > BD / 45{,}000$ 时，集合通信进入延迟受限区。这与计算屋顶线完全同构：本质都是在为过小的操作支付不可摊薄的固定硬件开销。</p>
+<hr>
+<h3 id="附录-d投机采样speculative-sampling-decoding">附录 D：投机采样（Speculative Sampling / Decoding）</h3>
+<p>在低 Batch 强延迟敏感场景下，突破单个 token 串行壁垒的终极武器是<strong>投机采样（Speculative Sampling）</strong><a class="cite-ref" href="#ref-spec1" title="Fast inference from Transformers via speculative decoding">[Leviathan et al., 2022]</a><a class="cite-ref" href="#ref-spec2" title="Accelerating large language model decoding with speculative sampling">[Chen et al., 2023]</a>。标准自回归每次前向只能吐出 1 个 token，却白白空转了绝大部分 MXU/Tensor Core 算力：</p>
+<figure class="book-figure"><img src="../../assets/img/spec-sampling1.png" alt="图 17：标准自回归采样：每生成 1 个 token 必须经历一次完整的大模型 HBM 权重加载，延迟受限于串行依赖。" loading="lazy" /><figcaption><b>图 17：</b>标准自回归采样：每生成 1 个 token 必须经历一次完整的大模型 HBM 权重加载，延迟受限于串行依赖。</figcaption></figure>
+<p>投机采样反其道而行之：<strong>“小模型连猜 $\gamma$ 步 + 大模型一次并行验真”</strong>。以贪心解码（greedy decoding）为例：</p>
+<figure class="book-figure"><img src="../../assets/img/spec-sampling2.png" alt="图 18：投机采样流程：廉价草稿模型快速串行生成 $K$（或 $\gamma$）个候选 token，目标大模型通过单次并行前向传播同时验证全部候选位置。" loading="lazy" /><figcaption><b>图 18：</b>投机采样流程：廉价草稿模型快速串行生成 $K$（或 $\gamma$）个候选 token，目标大模型通过<strong>单次并行前向传播</strong>同时验证全部候选位置。</figcaption></figure>
+<ol>
+<li><strong>快速起草（Draft）</strong>：用极小模型（或 n-gram、语料检索、主模型外挂草稿头）连续预测 $\gamma$ 个候选 token。</li>
+<li><strong>并行验真（Verify）</strong>：将这 $\gamma$ 个草稿 token 拼成一个长度 $\gamma+1$ 的小批次，送入目标大模型执行<strong>单次前向传播</strong>，一次性产出全部位置的真实 logits。</li>
+<li><strong>最长正确前缀接受</strong>：逐位核对，保留最长连续匹配前缀，在首个出错处替换为大模型的正确 token；若 $\gamma$ 个全中，还能直接从末尾 logit <strong>免费多白嫖 1 个奖励 token</strong>！</li>
+</ol>
+<p><strong>为什么能“既加速、又严格无损”？完整数学推导如下：</strong></p>
+<div class="formula-card"><p class="box-label">核心推导 · 投机采样期望加速比与无损分布证明</p>
+<p><strong>① 期望单轮产出 token 数与墙钟加速比</strong></p>
+<p>设每个草稿 token 的平均接受率为 $\alpha \in (0, 1)$，单轮起草 $\gamma$ 步，草稿单步延迟与目标单步延迟之比为 $c = T_{\text{draft}} / T_{\text{target}}$。</p>
+<ul>
+<li>接受恰好 $j$ 个草稿（$0 \le j < \gamma$）的概率为 $\alpha^j(1-\alpha)$，加上修正位共得 $j+1$ 个 token；全部接受概率为 $\alpha^\gamma$，加上奖励位共得 $\gamma+1$ 个 token。</li>
+<li>利用等比数列求和，单轮期望产出 token 数为：</li>
+</ul>
+<p>\[
+\mathbb{E}[\text{tokens}] = \sum_{j=0}^{\gamma-1} (j+1)\alpha^j(1-\alpha) + (\gamma+1)\alpha^\gamma = \sum_{j=0}^{\gamma} \alpha^j = \frac{1 - \alpha^{\gamma+1}}{1 - \alpha}
+\]</p>
+<ul>
+<li>因为 Decode 处于带宽受限区（$B \cdot (\gamma+1) \le B_{\text{crit}}$），大模型一次并行验证 $\gamma+1$ 个 token 的耗时与单步几乎相同：$T_{\text{verify}}(\gamma+1) \approx T_{\text{target}}$。单轮总耗时 $\approx (\gamma c + 1) T_{\text{target}}$，因此<strong>期望端到端加速比</strong>为：</li>
+</ul>
+<p>\[
+\text{Expected Speedup} = \frac{\mathbb{E}[\text{tokens}] \cdot T_{\text{target}}}{\gamma T_{\text{draft}} + T_{\text{verify}}(\gamma+1)} \approx \frac{1 - \alpha^{\gamma+1}}{(1 - \alpha)(\gamma c + 1)}
+\]</p>
+<p><em>算一笔实账</em>：取 $\alpha = 0.8, \gamma = 4, c = 0.05 \implies \mathbb{E}[\text{tokens}] = (1 - 0.8^5)/0.2 = 3.36$，单轮耗时 $1.2\,T_{\text{target}}$，实得 <strong>$2.8\times$ 延迟加速</strong>！且在长上下文下，多个生成步共享了一次庞大的 KV Cache 读取，<strong>甚至能同步提升系统吞吐量</strong>！</p>
+<p><strong>② 非贪心（随机）采样下的严格无损证明</strong></p>
+<p>设目标模型概率分布为 $p(x)$，草稿模型分布为 $q(x)$。受 Metropolis-Hastings 启发，采出草稿 $x \sim q$ 后，以概率 $\min\!\left(1, \frac{p(x)}{q(x)}\right)$ 接受；若拒绝，则从归一化残差分布 $p'(x) = \frac{\max(0, p(x) - q(x))}{\sum_y \max(0, p(y) - q(y))}$ 重采样。</p>
+<p>注意到拒绝总概率恰好等于残差归一化常数：</p>
+<p>\[
+P(\text{reject}) = 1 - \sum_y q(y)\min\!\left(1, \frac{p(y)}{q(y)}\right) = 1 - \sum_y \min(p(y), q(y)) = \sum_y \max(0, p(y) - q(y))
+\]</p>
+<p>因此任意 token $x$ 的最终边际输出概率为：</p>
+<p>\[
+P(\text{output } x) = q(x)\min\!\left(1, \frac{p(x)}{q(x)}\right) + P(\text{reject}) \cdot \frac{\max(0, p(x) - q(x))}{P(\text{reject})} = \min(q(x), p(x)) + \max(0, p(x) - q(x)) = \mathbf{p(x)}
+\]</p>
+<p>输出分布与直接调用大模型<strong>数学上 100% 严格等价</strong>（参见同步独立发表的两篇开创论文：<a href="https://arxiv.org/abs/2211.17192">Leviathan et al.</a> 与 <a href="https://arxiv.org/abs/2302.01318">Chen et al.</a>）！</p>
+</div>
+<h4>从独立小模型到现代“内嵌草稿头”架构</h4>
+<p>传统做法需维护同族小模型（如 LLaMA-2 2B 配合 70B），不仅经常缺货、需独立管理两套 KV Cache，还易因分布偏差拉低接受率 $\alpha$。现代生产系统普遍转向<strong>自起草（Self-Drafting）</strong>架构：</p>
+<ul>
+<li><strong>Medusa</strong><a class="cite-ref" href="#ref-medusa" title="Medusa: Simple LLM Inference Acceleration Framework with Multiple Decoding Heads">[Cai et al., 2024]</a>：在主模型末层隐藏状态上并联外挂多个轻量预测头，一次性并行预测未来 $k$ 步候选并用树注意力（Tree Attention）一次验真。</li>
+<li><strong>EAGLE</strong><a class="cite-ref" href="#ref-eagle" title="EAGLE: Speculative Sampling Requires Rethinking Feature Uncertainty">[Li et al., 2024]</a>：直接以主模型倒数第二层连续隐状态 + 偏移 token 嵌入作为输入，用极轻量的单层自回归头在特征空间连推多步，特征信息远比离散 token 丰富，大幅推高接受率 $\alpha$。</li>
+<li><strong>DeepSeek-V3 MTP（Multi-Token Prediction）</strong><a class="cite-ref" href="#ref-DeepSeek3" title="DeepSeek-V3 Technical Report">[DeepSeek-AI et al., 2024]</a>：在预训练阶段即原生训练多 token 预测模块，既提升了表征质量，推理时又可直接作为零适配成本的高精度内置草稿器！</li>
+</ul>
+<figure class="book-figure"><img src="../../assets/img/spec-sampling3.png" alt="图 19：Chinchilla 70B 搭配 4B 草稿模型时的实测延迟与接受率。自然语言摘要（XSum）最优前瞻步数约 3–4 步；高确定性的代码生成（HumanEval）接受率极高，可从更激进的投机步数中获得巨额加速。" loading="lazy" /><figcaption><b>图 19：</b>Chinchilla 70B 搭配 4B 草稿模型时的实测延迟与接受率。自然语言摘要（XSum）最优前瞻步数约 3–4 步；高确定性的代码生成（HumanEval）接受率极高，可从更激进的投机步数中获得巨额加速。</figcaption></figure>
+<p class="takeaway"><strong>黄金法则：</strong>投机采样通过将 Decode 步里“闲置的 FLOPs”转化为并行验真算力，成为压低单 token 延迟的强力杠杆；在受限于小 Batch 或长上下文 KV 带宽的场景下，甚至能实现<strong>延迟与吞吐双赢</strong>。</p>
+<h3 class="next-section">第 7 部分到此结束！准备好把这些公式全部套用到真实模型上了吗？前往 <a href="../applied-inference/">第 8 部分：在 TPU 上实战部署 LLaMA 3-70B →</a></h3>
+
+      </article>
+
+      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1">从历史来看，你可以在完全不碰推理代码的情况下完成相当惊人数量的 Transformer 研究——基于打分的多选题基准评测甚至不需要正经实现 KV 缓存或生成循环就能高效运行。这意味着，尤其是在科研代码库中，推理路径上往往存在大量触手可及的优化空间。</li><li id="fn-2">你在本章中会反复体会到一点：推理比训练严苛得多。我们的 FLOPs 往往少得多，凑大批次（batching）的机会更少，对延迟的敏感度高得多，而且 KV 缓存还极大地增加了推理的复杂性。</li><li id="fn-3">这里我们做了不少简化，忽略了 softmax、掩码（mask）等非矩阵乘法 FLOPs。它们理应与主计算或 HBM 读取相互重叠，但在某些代际的 TPU 上做到这一点并不容易。虽然这些细节不会改变“KV 缓存通常是访存受限”的核心结论，但实际工程中仍值得留意。</li><li id="fn-4">尤其得益于 Flash Attention，它避免了将巨大的注意力矩阵实体化到显存中。</li><li id="fn-5">训练结束后忘了把 FSDP 关掉，是导致推理性能暴跌一个数量级的常见低级失误。</li><li id="fn-6">这里的意思是，用较小的批次大小启动多个独立的模型服务实例。在模型层面做数据并行严格更差。</li></ol></section>
+      <section class="endnotes-section" id="references"><h2>参考文献（References）</h2><ol><li id="ref-esti">Pope, Reiner and Douglas, Sholto and Chowdhery, Aakanksha and Devlin, Jacob and Bradbury, James and Levskaya, Anselm and Heek, Jonathan and Xiao, Kefan and Agrawal, Shivani and Dean, Jeff. (2022). <strong>Efficiently scaling Transformer inference</strong>. arXiv [cs.LG]</li><li id="ref-paged">Kwon, Woosuk and Li, Zhuohan and Zhuang, Siyuan and Sheng, Ying and Zheng, Lianmin and Yu, Cody Hao and Gonzalez, Joseph E and Zhang, Hao and Stoica, Ion. (2023). <strong>Efficient memory management for large language model serving with PagedAttention</strong>. arXiv [cs.LG]</li><li id="ref-spec1">Leviathan, Yaniv and Kalman, Matan and Matias, Yossi. (2022). <strong>Fast inference from Transformers via speculative decoding</strong>. arXiv [cs.LG]</li><li id="ref-spec2">Chen, Charlie and Borgeaud, Sebastian and Irving, Geoffrey and Lespiau, Jean-Baptiste and Sifre, Laurent and Jumper, John. (2023). <strong>Accelerating large language model decoding with speculative sampling</strong>. arXiv [cs.CL]</li><li id="ref-medusa">Cai, Tianle and Li, Yuhong and Geng, Zhengyang and Peng, Hongwu and Lee, Jason and Chen, Deming and Dao, Tri”. (2024). <strong>Medusa: Simple LLM Inference Acceleration Framework with Multiple Decoding Heads</strong>. arXiv [cs.LG]</li><li id="ref-eagle">Li, Yuhui and Wei, Fangyun and Zhang, Chao and Zhang, Hongyang. (2024). <strong>EAGLE: Speculative Sampling Requires Rethinking Feature Uncertainty</strong>. arXiv [cs.LG]</li><li id="ref-DeepSeek3">DeepSeek-AI and Liu, Aixin and Feng, Bei and Xue, Bing and Wang, Bingxuan and Wu, Bochao and Lu, Chengda and Zhao, Chenggang and Deng, Chengqi and Zhang, Chenyu and Ruan, Chong and Dai, Damai and Guo, Daya and Yang, Dejian and Chen, Deli and Ji, Dongjie and Li, Erhang and Lin, Fangyun and Dai, Fucong and Luo, Fuli and Hao, Guangbo and Chen, Guanting and Li, Guowei and Zhang, H and Bao, Han and Xu, Hanwei and Wang, Haocheng and Zhang, Haowei and Ding, Honghui and Xin, Huajian and Gao, Huazuo and Li, Hui and Qu, Hui and Cai, J L and Liang, Jian and Guo, Jianzhong and Ni, Jiaqi and Li, Jiashi and Wang, Jiawei and Chen, Jin and Chen, Jingchang and Yuan, Jingyang and Qiu, Junjie and Li, Junlong and Song, Junxiao and Dong, Kai and Hu, Kai and Gao, Kaige and Guan, Kang and Huang, Kexin and Yu, Kuai and Wang, Lean and Zhang, Lecong and Xu, Lei and Xia, Leyi and Zhao, Liang and Wang, Litong and Zhang, Liyue and Li, Meng and Wang, Miaojun and Zhang, Mingchuan and Zhang, Minghua and Tang, Minghui and Li, Mingming and Tian, Ning and Huang, Panpan and Wang, Peiyi and Zhang, Peng and Wang, Qiancheng and Zhu, Qihao and Chen, Qinyu and Du, Qiushi and Chen, R J and Jin, R L and Ge, Ruiqi and Zhang, Ruisong and Pan, Ruizhe and Wang, Runji and Xu, Runxin and Zhang, Ruoyu and Chen, Ruyi and Li, S S and Lu, Shanghao and Zhou, Shangyan and Chen, Shanhuang and Wu, Shaoqing and Ye, Shengfeng and Ye, Shengfeng and Ma, Shirong and Wang, Shiyu and Zhou, Shuang and Yu, Shuiping and Zhou, Shunfeng and Pan, Shuting and Wang, T and Yun, Tao and Pei, Tian and Sun, Tianyu and Xiao, W L and Zeng, Wangding and Zhao, Wanjia and An, Wei and Liu, Wen and Liang, Wenfeng and Gao, Wenjun and Yu, Wenqin and Zhang, Wentao and Li, X Q and Jin, Xiangyue and Wang, Xianzu and Bi, Xiao and Liu, Xiaodong and Wang, Xiaohan and Shen, Xiaojin and Chen, Xiaokang and Zhang, Xiaokang and Chen, Xiaosha and Nie, Xiaotao and Sun, Xiaowen and Wang, Xiaoxiang and Cheng, Xin and Liu, Xin and Xie, Xin and Liu, Xingchao and Yu, Xingkai and Song, Xinnan and Shan, Xinxia and Zhou, Xinyi and Yang, Xinyu and Li, Xinyuan and Su, Xuecheng and Lin, Xuheng and Li, Y K and Wang, Y Q and Wei, Y X and Zhu, Y X and Zhang, Yang and Xu, Yanhong and Xu, Yanhong and Huang, Yanping and Li, Yao and Zhao, Yao and Sun, Yaofeng and Li, Yaohui and Wang, Yaohui and Yu, Yi and Zheng, Yi and Zhang, Yichao and Shi, Yifan and Xiong, Yiliang and He, Ying and Tang, Ying and Piao, Yishi and Wang, Yisong and Tan, Yixuan and Ma, Yiyang and Liu, Yiyuan and Guo, Yongqiang and Wu, Yu and Ou, Yuan and Zhu, Yuchen and Wang, Yuduan and Gong, Yue and Zou, Yuheng and He, Yujia and Zha, Yukun and Xiong, Yunfan and Ma, Yunxian and Yan, Yuting and Luo, Yuxiang and You, Yuxiang and Liu, Yuxuan and Zhou, Yuyang and Wu, Z F and Ren, Z Z and Ren, Zehui and Sha, Zhangli and Fu, Zhe and Xu, Zhean and Huang, Zhen and Zhang, Zhen and Xie, Zhenda and Zhang, Zhengyan and Hao, Zhewen and Gou, Zhibin and Ma, Zhicheng and Yan, Zhigang and Shao, Zhihong and Xu, Zhipeng and Wu, Zhiyu and Zhang, Zhongyu and Li, Zhuoshu and Gu, Zihui and Zhu, Zijia and Liu, Zijun and Li, Zilin and Xie, Ziwei and Song, Ziyang and Gao, Ziyi and Pan, Zizheng. (2024). <strong>DeepSeek-V3 Technical Report</strong>. arXiv [cs.CL]</li></ol></section>
+      
+    <nav class="chapter-pager" aria-label="章节导航">
+      <a class="pager-card prev" href="../applied-training/"><span class="pager-dir">← 上一章 (Part 6)</span><span class="pager-title">实战：训练 LLaMA 3</span></a>
+      <a class="pager-card next" href="../applied-inference/"><span class="pager-dir">下一章 (Part 8) →</span><span class="pager-title">实战：部署 LLaMA 3</span></a>
+    </nav>
+  
+    </main>
+
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#01-推理的本质从朴素采样到-prefill-decode-双相架构">01 推理的本质：从朴素采样到 Prefill / Decode 双相架构</a></li><li class="toc-h3"><a href="#为什么必须引入-kv-缓存复杂度拆解">为什么必须引入 KV 缓存？复杂度拆解</a></li><li class="toc-h3"><a href="#推理系统的三维优化目标吞吐ttft-与-tpot">推理系统的三维优化目标：吞吐、TTFT 与 TPOT</a></li><li class="toc-h3"><a href="#更细粒度地解剖一次前向传播">更细粒度地解剖一次前向传播</a></li><li class="toc-h2"><a href="#02-线性层与注意力的屋顶线为什么-prefill-吃算力decode-卡带宽">02 线性层与注意力的屋顶线：为什么 Prefill 吃算力、Decode 卡带宽？</a></li><li class="toc-h3"><a href="#21-线性层的算术强度与临界批次大小-btextcrit">2.1 线性层的算术强度与临界批次大小 $B_{\text{crit}}$</a></li><li class="toc-h3"><a href="#22-点积注意力与-kv-cache-的算术强度">2.2 点积注意力与 KV Cache 的算术强度</a></li><li class="toc-h3"><a href="#23-llm-延迟与吞吐量的理论上下界">2.3 LLM 延迟与吞吐量的理论上下界</a></li><li class="toc-h2"><a href="#03-显存账本与-llama-2-13b-延迟-吞吐建模">03 显存账本与 LLaMA 2-13B 延迟-吞吐建模</a></li><li class="toc-h3"><a href="#llama-2-13b-在-8tpu-v5e-上的定量对比mha-vs-15-gqa">LLaMA 2-13B 在 8×TPU v5e 上的定量对比：MHA vs 1:5 GQA</a></li><li class="toc-h2"><a href="#tricks-for-improving-generation-throughput-and-latency">04 提升生成阶段吞吐量与延迟的核心技巧</a></li><li class="toc-h3"><a href="#41-分组多查询注意力gqa-gmqa-mqa">4.1 分组多查询注意力（GQA / GMQA / MQA）</a></li><li class="toc-h3"><a href="#42-局部注意力交替local-sliding-window与跨层-kv-共享">4.2 局部注意力交替（Local / Sliding Window）与跨层 KV 共享</a></li><li class="toc-h3"><a href="#43-权重量化与-kv-缓存量化quantization">4.3 权重量化与 KV 缓存量化（Quantization）</a></li><li class="toc-h3"><a href="#44-不规则读取与分页注意力ragged-reads-amp-pagedattention">4.4 不规则读取与分页注意力（Ragged Reads &amp;amp; PagedAttention）</a></li><li class="toc-h2"><a href="#05-在多张加速器上分布式执行推理">05 在多张加速器上分布式执行推理</a></li><li class="toc-h3"><a href="#51-预填充prefill的分片策略">5.1 预填充（Prefill）的分片策略</a></li><li class="toc-h3"><a href="#52-生成decode的分片策略">5.2 生成（Decode）的分片策略</a></li><li class="toc-h3"><a href="#53-对-kv-缓存进行多维分片">5.3 对 KV 缓存进行多维分片</a></li><li class="toc-h2"><a href="#06-设计现代高吞吐低延迟推理引擎">06 设计现代高吞吐、低延迟推理引擎</a></li><li class="toc-h3"><a href="#61-三代服务架构的演进">6.1 三代服务架构的演进</a></li><li class="toc-h3"><a href="#62-连续批处理continuous-batching-iteration-level-scheduling">6.2 连续批处理（Continuous Batching / Iteration-Level Scheduling）</a></li><li class="toc-h3"><a href="#63-前缀缓存prefix-caching-radixattention">6.3 前缀缓存（Prefix Caching / RadixAttention）</a></li><li class="toc-h3"><a href="#64-工业级开源参考google-jetstream">6.4 工业级开源参考：Google JetStream</a></li><li class="toc-h2"><a href="#07-实战练习题worked-problems">07 实战练习题（Worked Problems）</a></li><li class="toc-h2"><a href="#08-附录-ad实测验证高维分片延迟墙与投机采样">08 附录 A–D：实测验证、高维分片、延迟墙与投机采样</a></li><li class="toc-h3"><a href="#附录-a批次大小-gt-240法则在现实中有多准">附录 A：“批次大小 &amp;gt; 240”法则在现实中有多准？</a></li><li class="toc-h3"><a href="#附录-b二维权重驻留分片2d-weight-stationary-sharding">附录 B：二维权重驻留分片（2D Weight Stationary Sharding）</a></li><li class="toc-h3"><a href="#附录-c延迟受限的通信latency-bound-communications">附录 C：延迟受限的通信（Latency-Bound Communications）</a></li><li class="toc-h3"><a href="#附录-d投机采样speculative-sampling-decoding">附录 D：投机采样（Speculative Sampling / Decoding）</a></li></ul></aside>
+  </div>
+
+  <div class="lightbox" id="imgLightbox" hidden>
+    <img id="lightboxImg" src="" alt="" />
+  </div>
+
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+  <script src="../../assets/guide-widgets.js"></script>
+</body>
+</html>
