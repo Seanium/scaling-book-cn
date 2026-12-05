@@ -101,7 +101,7 @@
 </div>
 <p class="announce">正在学习 GPU 集群？强烈推荐搭配阅读专门解析 NVIDIA GPU 与 NVLink 的<a href="../gpus">第 12 节</a>！</p>
 <h2 id="01-单颗-tpu-芯片长什么样"><span class="step-badge">01</span> 单颗 TPU 芯片长什么样？</h2>
-<p>剥开所有复杂的工程细节，<strong>一颗 TPU 本质上就是一台专为矩阵乘法打造的超级计算核心（TensorCore），旁边紧贴着一座大容量高速显存仓库（HBM，High-Bandwidth Memory）</strong><a class="cite-ref" href="#ref-tpu_paper" title="TPU v4: An optically reconfigurable supercomputer for machine learning with hardware support for embeddings">[Jouppi et al., 2023]</a>。</p>
+<p>剥开所有复杂的工程细节，<strong>一颗 TPU 本质上就是一台专为矩阵乘法打造的超级计算核心（TensorCore），旁边紧贴着一座大容量高速显存仓库（HBM，High-Bandwidth Memory）</strong><a class="cite-ref" id="citeref-tpu_paper" href="#ref-tpu_paper" title="TPU v4: An optically reconfigurable supercomputer for machine learning with hardware support for embeddings">[Jouppi et al., 2023]</a>。</p>
 <figure class="book-figure"><img src="../../assets/img/tpu-chip.png" alt="图：TPU 芯片的核心组成。左侧灰色区域为 TensorCore，内部包含矩阵乘法单元（MXU）、向量处理单元（VPU）和片上向量内存（VMEM）；右侧则是大容量高带宽显存（HBM）。" loading="lazy" /><figcaption><b>图：</b>TPU 芯片的核心组成。左侧灰色区域为 TensorCore，内部包含矩阵乘法单元（MXU）、向量处理单元（VPU）和片上向量内存（VMEM）；右侧则是大容量高带宽显存（HBM）。</figcaption></figure>
 <p>先动手点一点下面的芯片解剖图，把五大核心模块的分工刻进脑海里：</p>
 <div class="interactive-widget" data-widget="tpu-internals"></div>
@@ -119,7 +119,7 @@
 <li><em>（图中右侧的 SMEM 与标量单元 Scalar Unit 负责取指与控制流，我们留在<a href="#appendix-a-more-on-tpu-internals">附录 A</a> 拆解。）</em></li>
 </ul>
 <div class="intuition-box"><header class="box-label">核心直觉 · 为什么 TPU 算矩阵乘法快到离谱？</header>
-<p>因为矩阵乘法是极少数能用 <strong>$O(n^2)$ 字节的数据搬运</strong>，换取 <strong>$O(n^3)$ 次计算量</strong> 的神仙算子<button type="button" class="fn-ref" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 正是 $O(n^3)$ 算力与 $O(n^2)$ 访存的悬殊比例，让 TPU 脉动阵列极易冲进算力受限（Compute-Bound）区，而不必像通用标量处理器那样被内存带宽死死卡住脖子。</span>！把 9216 颗 TPU7x 芯片拼成一个完整 Superpod，bf16 总算力高达 <strong>21 exaFLOPs/s</strong>——这已是地球上最强大的超级计算机量级，而 Google 拥有许多个这样的 Pod。</p>
+<p>因为矩阵乘法是极少数能用 <strong>$O(n^2)$ 字节的数据搬运</strong>，换取 <strong>$O(n^3)$ 次计算量</strong> 的神仙算子<button type="button" class="fn-ref" id="fnref-1" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 正是 $O(n^3)$ 算力与 $O(n^2)$ 访存的悬殊比例，让 TPU 脉动阵列极易冲进算力受限（Compute-Bound）区，而不必像通用标量处理器那样被内存带宽死死卡住脖子。</span>！把 9216 颗 TPU7x 芯片拼成一个完整 Superpod，bf16 总算力高达 <strong>21 exaFLOPs/s</strong>——这已是地球上最强大的超级计算机量级，而 Google 拥有许多个这样的 Pod。</p>
 </div>
 <h3 id="流水线重叠pipelining永不让-mxu-空转">流水线重叠（Pipelining）：永不让 MXU 空转</h3>
 <p>TPU 上的一切操作都是<strong>深度流水线化（Pipelined）且相互重叠（Overlapped）</strong>的。执行矩阵乘法 $X \cdot A \to Y$ 时，硬件不会傻等整个大矩阵搬完再算，而是把 $X$ 和 $A$ 切成小块：</p>
@@ -138,7 +138,7 @@
 <p>如果一个算子能把输入/权重直接塞进 VMEM 读写，它的临界算术强度（拐点）会直接降低约 <strong>7 倍</strong>（对应 VMEM / HBM 带宽倍数）。这意味着：</p>
 <ul>
 <li>矩阵乘法在<strong>小得多的 Batch Size</strong> 下就能进入算力受限（Compute-Bound）区；</li>
-<li>原本算术强度很低的算子也能高效运行，唯一挑战就是 VMEM 太小，装不下大张量<button type="button" class="fn-ref" data-fn="2" aria-label="注释 2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> 工程上常用 <strong>VMEM 预取（Prefetching）</strong> 技巧：例如在 Transformer 执行 Attention 时，提前把接下来的 FFN 权重悄悄加载进 VMEM。只要分片后权重够小，就能把原本受限于显存带宽的权重读取开销完全藏在计算背后。</span>。</li>
+<li>原本算术强度很低的算子也能高效运行，唯一挑战就是 VMEM 太小，装不下大张量<button type="button" class="fn-ref" id="fnref-2" data-fn="2" aria-label="注释 2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> 工程上常用 <strong>VMEM 预取（Prefetching）</strong> 技巧：例如在 Transformer 执行 Attention 时，提前把接下来的 FFN 权重悄悄加载进 VMEM。只要分片后权重够小，就能把原本受限于显存带宽的权重读取开销完全藏在计算背后。</span>。</li>
 </ul>
 </div>
 <figure class="book-figure"><img src="../../assets/img/tpu-bandwidth.png" alt="图：TPU 芯片内部带宽层级示意。数据越靠近 MXU（如 VMEM），带宽越充沛但容量越小；越远离核心（HBM、PCIe），容量越大但带宽断崖式下跌。" loading="lazy" /><figcaption><b>图：</b>TPU 芯片内部带宽层级示意。数据越靠近 MXU（如 VMEM），带宽越充沛但容量越小；越远离核心（HBM、PCIe），容量越大但带宽断崖式下跌。</figcaption></figure>
@@ -155,7 +155,7 @@
 </div>
 <div class="compare-card"><h4>芯片如何挂载到 CPU 主机？</h4>
 <ul>
-<li>芯片通常以 <strong>4 颗为一组</strong>排布在<strong>托盘（Tray）</strong>上，通过 <strong>PCIe</strong> 连到一台 CPU 主机（Host）。这就是我们在 Colab 或单台 TPU-VM 上最常见的形态<button type="button" class="fn-ref" data-fn="3" aria-label="注释 3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> 在 Cloud TPU VM 环境下，每个托盘作为一台独立虚拟机（VM）暴露出来，因此单台 VM 上可见的依然是 4 个核心。</span>。</li>
+<li>芯片通常以 <strong>4 颗为一组</strong>排布在<strong>托盘（Tray）</strong>上，通过 <strong>PCIe</strong> 连到一台 CPU 主机（Host）。这就是我们在 Colab 或单台 TPU-VM 上最常见的形态<button type="button" class="fn-ref" id="fnref-3" data-fn="3" aria-label="注释 3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> 在 Cloud TPU VM 环境下，每个托盘作为一台独立虚拟机（VM）暴露出来，因此单台 VM 上可见的依然是 4 个核心。</span>。</li>
 <li><strong>TPU7x</strong>：单主机 1 个托盘（4 芯片 × 2 核 = <strong>8 核心</strong>）。</li>
 <li><strong>推理芯片（v5e / v6e）</strong>：单主机挂 <strong>2 个托盘</strong>（8 芯片 × 1 核 = <strong>8 核心</strong>）。</li>
 </ul>
@@ -198,11 +198,11 @@
 </ul>
 </div>
 <h3 id="ocs-可重构光交换机与小切片避坑指南">OCS 可重构光交换机与“小切片避坑指南”</h3>
-<p>在 TPU v4p / v5p / TPU7x 机架中，每 <code>4×4×4</code> 颗芯片构成一个完整立方体，立方体边界接入共享的<strong>光学电路交换机（Optical Circuit Switch，OCS）</strong><button type="button" class="fn-ref" data-fn="4" aria-label="注释 4">[4]</button><span class="fn-inline" id="fn-inline-4" hidden><strong>[注 4]</strong> OCS（可重构光学电路交换机）本质上是带宽与 ICI 完全相同的光学直连开关。它不仅能将多个 <code>4×4×4</code> 立方体动态拼装为任意 $4n \times 4m \times 4k$ 形状的 3D 拓扑，还能在集群扩容的同时保留首尾环绕链路（Wraparound Link），并支持动态绕开故障机柜。</span>（见<a href="https://arxiv.org/pdf/2208.10041">光学环绕链路论文</a>）。</p>
+<p>在 TPU v4p / v5p / TPU7x 机架中，每 <code>4×4×4</code> 颗芯片构成一个完整立方体，立方体边界接入共享的<strong>光学电路交换机（Optical Circuit Switch，OCS）</strong><button type="button" class="fn-ref" id="fnref-4" data-fn="4" aria-label="注释 4">[4]</button><span class="fn-inline" id="fn-inline-4" hidden><strong>[注 4]</strong> OCS（可重构光学电路交换机）本质上是带宽与 ICI 完全相同的光学直连开关。它不仅能将多个 <code>4×4×4</code> 立方体动态拼装为任意 $4n \times 4m \times 4k$ 形状的 3D 拓扑，还能在集群扩容的同时保留首尾环绕链路（Wraparound Link），并支持动态绕开故障机柜。</span>（见<a href="https://arxiv.org/pdf/2208.10041">光学环绕链路论文</a>）。</p>
 <figure class="book-figure"><img src="../../assets/img/tpu-rack.png" alt="图：由多个 4×4×4 芯片立方体经由可重构光学环绕链路（OCS）组装而成的超大规模 3D Torus TPU Pod 机架。" loading="lazy" /><figcaption><b>图：</b>由多个 4×4×4 芯片立方体经由可重构光学环绕链路（OCS）组装而成的超大规模 3D Torus TPU Pod 机架。</figcaption></figure>
 <p>申请云上 TPU 切片（Slice）时，有一个极易踩坑的性能细节——<strong>并非所有小切片都带环绕链路！</strong></p>
 <ul>
-<li><strong>3D 训练芯片（v4p / v5p / TPU7x）</strong>：由于 OCS 只部署在完整 <code>4×4×4</code> 立方体的边界上，申请更小的切片（如 <code>2×2×1</code>、<code>2×2×2</code> 甚至 <code>2×2×4</code><button type="button" class="fn-ref" data-fn="5" aria-label="注释 5">[5]</button><span class="fn-inline" id="fn-inline-5" hidden><strong>[注 5]</strong> 特别提醒：<code>2×2×4</code> 拓扑在任何轴上都<strong>没有</strong>环绕连接，因为光学交换机仅位于完整的 <code>4×4×4</code> 立方体边界。而 2D 推理芯片（如 TPU v6e）不使用 OCS，因此其 <code>8×16</code> 切片在长度为 16 的长轴上<em>确实</em>具备环绕连接。</span>）<strong>没有任何环绕连接</strong>。失去环绕链路后，环形通信只能走单向折返，<strong>大多数集合通信耗时直接翻倍</strong>！只有 <code>4×4×4</code> 或 <code>4×4×8</code> 等完整立方体整数倍才享有完整环绕。</li>
+<li><strong>3D 训练芯片（v4p / v5p / TPU7x）</strong>：由于 OCS 只部署在完整 <code>4×4×4</code> 立方体的边界上，申请更小的切片（如 <code>2×2×1</code>、<code>2×2×2</code> 甚至 <code>2×2×4</code><button type="button" class="fn-ref" id="fnref-5" data-fn="5" aria-label="注释 5">[5]</button><span class="fn-inline" id="fn-inline-5" hidden><strong>[注 5]</strong> 特别提醒：<code>2×2×4</code> 拓扑在任何轴上都<strong>没有</strong>环绕连接，因为光学交换机仅位于完整的 <code>4×4×4</code> 立方体边界。而 2D 推理芯片（如 TPU v6e）不使用 OCS，因此其 <code>8×16</code> 切片在长度为 16 的长轴上<em>确实</em>具备环绕连接。</span>）<strong>没有任何环绕连接</strong>。失去环绕链路后，环形通信只能走单向折返，<strong>大多数集合通信耗时直接翻倍</strong>！只有 <code>4×4×4</code> 或 <code>4×4×8</code> 等完整立方体整数倍才享有完整环绕。</li>
 <li><strong>2D 推理芯片（v5e / v6e）</strong>：最大只能申请到 <code>16×16</code>，任何长度 <code>&lt; 16</code> 的维度都没有环绕连接。</li>
 </ul>
 <figure class="book-figure"><img src="../../assets/img/subslices.png" alt="图：不同规模 3D TPU 子切片（Sub-slice）示意。只有达到完整 4×4×4 立方体边界的维度，才能通过 OCS 获得环绕链路。" loading="lazy" /><figcaption><b>图：</b>不同规模 3D TPU 子切片（Sub-slice）示意。只有达到完整 4×4×4 立方体边界的维度，才能通过 OCS 获得环绕链路。</figcaption></figure>
@@ -229,7 +229,7 @@
 <p>就算 ICI 已经很快，它在带宽金字塔上仍远低于片内 HBM。以单颗 <a href="https://cloud.google.com/tpu/docs/tpu7x#system_architecture">TPU7x</a> 为例，感受一下数量级的落差：</p>
 <ul>
 <li><strong>HBM 带宽</strong>：<code>7.4e12</code> bytes/s（<code>7,380 GB/s</code>）—— <em>片内高速公路</em></li>
-<li><strong>ICI 总双向带宽</strong>：<code>1.2e12</code> bytes/s（<code>1,200 GB/s</code>，3 个轴向各 <code>400 GB/s</code>）<button type="button" class="fn-ref" data-fn="6" aria-label="注释 6">[6]</button><span class="fn-inline" id="fn-inline-6" hidden><strong>[注 6]</strong> TPU 的 ICI 实测有效带宽会随具体集合通信算子略有波动，日常屋顶线估算直接使用本节表格中的标称值即可，无需过度纠结细节。</span>—— <em>比 HBM 慢约 6 倍</em></li>
+<li><strong>ICI 总双向带宽</strong>：<code>1.2e12</code> bytes/s（<code>1,200 GB/s</code>，3 个轴向各 <code>400 GB/s</code>）<button type="button" class="fn-ref" id="fnref-6" data-fn="6" aria-label="注释 6">[6]</button><span class="fn-inline" id="fn-inline-6" hidden><strong>[注 6]</strong> TPU 的 ICI 实测有效带宽会随具体集合通信算子略有波动，日常屋顶线估算直接使用本节表格中的标称值即可，无需过度纠结细节。</span>—— <em>比 HBM 慢约 6 倍</em></li>
 <li><strong>DCN 出站带宽</strong>：<code>1.25e10</code> bytes/s（<code>12.5 GB/s</code>）—— <em>比 ICI 慢将近 100 倍！</em></li>
 </ul>
 <p>当我们需要突破单个 ICI 切片（Slice）的上限（例如跨多个 Pod 联合训练）时，就进入了<strong>多切片训练（Multi-slice Training）</strong>。不同切片之间通过标准的<strong>数据中心网络（DCN）</strong>相连。由于 DCN 是<strong>主机到主机（Host-to-Host）</strong>网络，一份张量要跨切片送达另一颗 TPU，必须经历一段漫长的接力：</p>
@@ -364,7 +364,7 @@
 </tbody>
 </table></div>
 <ul>
-<li><strong>单向 vs 双向</strong>：单向（One-way）对应物理硬件定义；双向（Bidi）指单条链路双方向合计带宽（等价于沿有完整环绕的某一轴同时利用左右两条链路发出的总速率<button type="button" class="fn-ref" data-fn="7" aria-label="注释 7">[7]</button><span class="fn-inline" id="fn-inline-7" hidden><strong>[注 7]</strong> 所谓双向（Bidi / Bidirectional）带宽，既可以理解为单条链路双方向合计传输速率，也等价于在某条具备完整环绕的轴上，单颗 TPU 同时经由左右两条邻居链路向外发送的总速率（推理芯片需该轴长为 16，训练芯片 v*p 需为 4 的倍数）。在下一章推导环形集合通信公式时，双向带宽会高频出现。</span>）。</li>
+<li><strong>单向 vs 双向</strong>：单向（One-way）对应物理硬件定义；双向（Bidi）指单条链路双方向合计带宽（等价于沿有完整环绕的某一轴同时利用左右两条链路发出的总速率<button type="button" class="fn-ref" id="fnref-7" data-fn="7" aria-label="注释 7">[7]</button><span class="fn-inline" id="fn-inline-7" hidden><strong>[注 7]</strong> 所谓双向（Bidi / Bidirectional）带宽，既可以理解为单条链路双方向合计传输速率，也等价于在某条具备完整环绕的轴上，单颗 TPU 同时经由左右两条邻居链路向外发送的总速率（推理芯片需该轴长为 16，训练芯片 v*p 需为 4 的倍数）。在下一章推导环形集合通信公式时，双向带宽会高频出现。</span>）。</li>
 <li><strong>PCIe 带宽</strong>：通常约 <strong><code>1.6e10</code> bytes/s</strong> 每芯片（TPU v6e 为 <strong><code>3.2e10</code> bytes/s</strong>）。</li>
 <li><strong>DCN 带宽</strong>：通常约 <strong><code>6.25e9</code> bytes/s</strong> 每芯片（TPU v6e 和 TPU7x 为 <strong><code>12.5e9</code> bytes/s</strong>，TPU v5e 为 <strong><code>3.125e9</code> bytes/s</strong>）。</li>
 </ul>
@@ -539,7 +539,7 @@ $T_{\text{comms}} = \frac{6.7 \times 10^7 + 2 \times 10^4 \cdot B}{8.2 \times 10
 <h4>真实规模与吞吐公式</h4>
 <ul>
 <li>TPU MXU 的真实核心是一个 <strong><code>256×256</code>（= 65,536 个乘加 ALU）</strong> 的二维网格（TPU v6e 之前为 <code>128×128</code>）。</li>
-<li>当流水线完全填满后，它每 <strong><code>4</code> 个时钟周期</strong><button type="button" class="fn-ref" data-fn="8" aria-label="注释 8">[8]</button><span class="fn-inline" id="fn-inline-8" hidden><strong>[注 8]</strong> MXU 可以每 4 个周期加载 8 行 <code>f32</code> 输入并自动转为 <code>bf16</code>，或每 8 个周期加载 16 行 <code>bf16</code> 输入。无论哪种模式，平均吞吐都是每 4 个周期吃进 8 行 <code>bf16</code> 输入。</span>（v6e 之前为每 8 个周期）就能吐出一次完整的块状矩阵乘法<button type="button" class="fn-ref" data-fn="9" aria-label="注释 9">[9]</button><span class="fn-inline" id="fn-inline-9" hidden><strong>[注 9]</strong> 记法说明：将一个 <code>8×256</code> 的 bfloat16 矩阵与一个 <code>256×256</code> 的 bfloat16 矩阵相乘，并将累加结果以 float32 精度存入 <code>8×256</code> 输出矩阵。</span>：</li>
+<li>当流水线完全填满后，它每 <strong><code>4</code> 个时钟周期</strong><button type="button" class="fn-ref" id="fnref-8" data-fn="8" aria-label="注释 8">[8]</button><span class="fn-inline" id="fn-inline-8" hidden><strong>[注 8]</strong> MXU 可以每 4 个周期加载 8 行 <code>f32</code> 输入并自动转为 <code>bf16</code>，或每 8 个周期加载 16 行 <code>bf16</code> 输入。无论哪种模式，平均吞吐都是每 4 个周期吃进 8 行 <code>bf16</code> 输入。</span>（v6e 之前为每 8 个周期）就能吐出一次完整的块状矩阵乘法<button type="button" class="fn-ref" id="fnref-9" data-fn="9" aria-label="注释 9">[9]</button><span class="fn-inline" id="fn-inline-9" hidden><strong>[注 9]</strong> 记法说明：将一个 <code>8×256</code> 的 bfloat16 矩阵与一个 <code>256×256</code> 的 bfloat16 矩阵相乘，并将累加结果以 float32 精度存入 <code>8×256</code> 输出矩阵。</span>：</li>
 </ul>
 <p>\[\text{bf16}[8, 256] \;@\;\text{bf16}[256, 256] \;\longrightarrow\; \text{f32}[8, 256]\]</p>
 <ul>
@@ -559,8 +559,8 @@ $T_{\text{comms}} = \frac{6.7 \times 10^7 + 2 \times 10^4 \cdot B}{8.2 \times 10
 
       </article>
 
-      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1">正是 $O(n^3)$ 算力与 $O(n^2)$ 访存的悬殊比例，让 TPU 脉动阵列极易冲进算力受限（Compute-Bound）区，而不必像通用标量处理器那样被内存带宽死死卡住脖子。</li><li id="fn-2">工程上常用 <strong>VMEM 预取（Prefetching）</strong> 技巧：例如在 Transformer 执行 Attention 时，提前把接下来的 FFN 权重悄悄加载进 VMEM。只要分片后权重够小，就能把原本受限于显存带宽的权重读取开销完全藏在计算背后。</li><li id="fn-3">在 Cloud TPU VM 环境下，每个托盘作为一台独立虚拟机（VM）暴露出来，因此单台 VM 上可见的依然是 4 个核心。</li><li id="fn-4">OCS（可重构光学电路交换机）本质上是带宽与 ICI 完全相同的光学直连开关。它不仅能将多个 <code>4×4×4</code> 立方体动态拼装为任意 $4n \times 4m \times 4k$ 形状的 3D 拓扑，还能在集群扩容的同时保留首尾环绕链路（Wraparound Link），并支持动态绕开故障机柜。</li><li id="fn-5">特别提醒：<code>2×2×4</code> 拓扑在任何轴上都<strong>没有</strong>环绕连接，因为光学交换机仅位于完整的 <code>4×4×4</code> 立方体边界。而 2D 推理芯片（如 TPU v6e）不使用 OCS，因此其 <code>8×16</code> 切片在长度为 16 的长轴上<em>确实</em>具备环绕连接。</li><li id="fn-6">TPU 的 ICI 实测有效带宽会随具体集合通信算子略有波动，日常屋顶线估算直接使用本节表格中的标称值即可，无需过度纠结细节。</li><li id="fn-7">所谓双向（Bidi / Bidirectional）带宽，既可以理解为单条链路双方向合计传输速率，也等价于在某条具备完整环绕的轴上，单颗 TPU 同时经由左右两条邻居链路向外发送的总速率（推理芯片需该轴长为 16，训练芯片 v*p 需为 4 的倍数）。在下一章推导环形集合通信公式时，双向带宽会高频出现。</li><li id="fn-8">MXU 可以每 4 个周期加载 8 行 <code>f32</code> 输入并自动转为 <code>bf16</code>，或每 8 个周期加载 16 行 <code>bf16</code> 输入。无论哪种模式，平均吞吐都是每 4 个周期吃进 8 行 <code>bf16</code> 输入。</li><li id="fn-9">记法说明：将一个 <code>8×256</code> 的 bfloat16 矩阵与一个 <code>256×256</code> 的 bfloat16 矩阵相乘，并将累加结果以 float32 精度存入 <code>8×256</code> 输出矩阵。</li></ol></section>
-      <section class="endnotes-section" id="references"><h2>参考文献（References）</h2><ol><li id="ref-tpu_paper">Jouppi, Norman P and Kurian, George and Li, Sheng and Ma, Peter and Nagarajan, Rahul and Nai, Lifeng and Patil, Nishant and Subramanian, Suvinay and Swing, Andy and Towles, Brian and Young, Cliff and Zhou, Xiang and Zhou, Zongwei and Patterson, David. (2023). <strong>TPU v4: An optically reconfigurable supercomputer for machine learning with hardware support for embeddings</strong>. arXiv [cs.AR]</li></ol></section>
+      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1">正是 $O(n^3)$ 算力与 $O(n^2)$ 访存的悬殊比例，让 TPU 脉动阵列极易冲进算力受限（Compute-Bound）区，而不必像通用标量处理器那样被内存带宽死死卡住脖子。 <a class="fn-back" href="#fnref-1" title="跳回正文引用处" aria-label="返回正文注释 1 处">↩ 返回正文</a></li><li id="fn-2">工程上常用 <strong>VMEM 预取（Prefetching）</strong> 技巧：例如在 Transformer 执行 Attention 时，提前把接下来的 FFN 权重悄悄加载进 VMEM。只要分片后权重够小，就能把原本受限于显存带宽的权重读取开销完全藏在计算背后。 <a class="fn-back" href="#fnref-2" title="跳回正文引用处" aria-label="返回正文注释 2 处">↩ 返回正文</a></li><li id="fn-3">在 Cloud TPU VM 环境下，每个托盘作为一台独立虚拟机（VM）暴露出来，因此单台 VM 上可见的依然是 4 个核心。 <a class="fn-back" href="#fnref-3" title="跳回正文引用处" aria-label="返回正文注释 3 处">↩ 返回正文</a></li><li id="fn-4">OCS（可重构光学电路交换机）本质上是带宽与 ICI 完全相同的光学直连开关。它不仅能将多个 <code>4×4×4</code> 立方体动态拼装为任意 $4n \times 4m \times 4k$ 形状的 3D 拓扑，还能在集群扩容的同时保留首尾环绕链路（Wraparound Link），并支持动态绕开故障机柜。 <a class="fn-back" href="#fnref-4" title="跳回正文引用处" aria-label="返回正文注释 4 处">↩ 返回正文</a></li><li id="fn-5">特别提醒：<code>2×2×4</code> 拓扑在任何轴上都<strong>没有</strong>环绕连接，因为光学交换机仅位于完整的 <code>4×4×4</code> 立方体边界。而 2D 推理芯片（如 TPU v6e）不使用 OCS，因此其 <code>8×16</code> 切片在长度为 16 的长轴上<em>确实</em>具备环绕连接。 <a class="fn-back" href="#fnref-5" title="跳回正文引用处" aria-label="返回正文注释 5 处">↩ 返回正文</a></li><li id="fn-6">TPU 的 ICI 实测有效带宽会随具体集合通信算子略有波动，日常屋顶线估算直接使用本节表格中的标称值即可，无需过度纠结细节。 <a class="fn-back" href="#fnref-6" title="跳回正文引用处" aria-label="返回正文注释 6 处">↩ 返回正文</a></li><li id="fn-7">所谓双向（Bidi / Bidirectional）带宽，既可以理解为单条链路双方向合计传输速率，也等价于在某条具备完整环绕的轴上，单颗 TPU 同时经由左右两条邻居链路向外发送的总速率（推理芯片需该轴长为 16，训练芯片 v*p 需为 4 的倍数）。在下一章推导环形集合通信公式时，双向带宽会高频出现。 <a class="fn-back" href="#fnref-7" title="跳回正文引用处" aria-label="返回正文注释 7 处">↩ 返回正文</a></li><li id="fn-8">MXU 可以每 4 个周期加载 8 行 <code>f32</code> 输入并自动转为 <code>bf16</code>，或每 8 个周期加载 16 行 <code>bf16</code> 输入。无论哪种模式，平均吞吐都是每 4 个周期吃进 8 行 <code>bf16</code> 输入。 <a class="fn-back" href="#fnref-8" title="跳回正文引用处" aria-label="返回正文注释 8 处">↩ 返回正文</a></li><li id="fn-9">记法说明：将一个 <code>8×256</code> 的 bfloat16 矩阵与一个 <code>256×256</code> 的 bfloat16 矩阵相乘，并将累加结果以 float32 精度存入 <code>8×256</code> 输出矩阵。 <a class="fn-back" href="#fnref-9" title="跳回正文引用处" aria-label="返回正文注释 9 处">↩ 返回正文</a></li></ol></section>
+      <section class="endnotes-section" id="references"><h2>参考文献（References）</h2><ol><li id="ref-tpu_paper">Jouppi, Norman P and Kurian, George and Li, Sheng and Ma, Peter and Nagarajan, Rahul and Nai, Lifeng and Patil, Nishant and Subramanian, Suvinay and Swing, Andy and Towles, Brian and Young, Cliff and Zhou, Xiang and Zhou, Zongwei and Patterson, David. (2023). <strong>TPU v4: An optically reconfigurable supercomputer for machine learning with hardware support for embeddings</strong>. arXiv [cs.AR] <a class="fn-back" href="#citeref-tpu_paper" title="跳回正文引用处">↩ 返回正文</a></li></ol></section>
       
     <nav class="chapter-pager" aria-label="章节导航">
       <a class="pager-card prev" href="../roofline/"><span class="pager-dir">← 上一章 (Part 1)</span><span class="pager-title">屋顶线 Roofline</span></a>

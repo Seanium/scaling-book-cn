@@ -157,7 +157,7 @@ out = jit_matmul(In, W)
 </code></pre>
 <p>无论你传入怎样的分片配置，这段代码都会自动将计算划分到各个设备上运行。<strong>那么在硬件层面究竟发生了什么？</strong></p>
 <ol>
-<li>首先，我们创建了分布在多台设备上的分片张量 <code>In</code> 和 <code>W</code><button type="button" class="fn-ref" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 请注意我们创建它们的方式：在数组创建函数中传入 <code>device</code> 参数只是创建特定分片数组的方法之一。另一种方法是先正常用 <code>jnp.array(....)</code> 创建数组，再调用类似 <code>jax.device_put(..., jax.P('X', 'Y'))</code> 的接口。还有一种方式是写一个专门生成所需数组的函数，然后配合你期望的 <code>out_shardings</code> 对该函数做 <code>jit</code> 编译。</span>。<code>W</code> 沿收缩维（contracting dimension）做了 2 路分片，而 <code>In</code> 做了 8 路分片：沿输入批次维切分 4 路、沿收缩维切分 2 路。用我们熟悉的分片记号表示，即 W[D<sub>Y</sub>, F] 与 In[B<sub>X</sub>, D<sub>Y</sub>]，本质上是一种模型并行与数据并行的组合。</li>
+<li>首先，我们创建了分布在多台设备上的分片张量 <code>In</code> 和 <code>W</code><button type="button" class="fn-ref" id="fnref-1" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 请注意我们创建它们的方式：在数组创建函数中传入 <code>device</code> 参数只是创建特定分片数组的方法之一。另一种方法是先正常用 <code>jnp.array(....)</code> 创建数组，再调用类似 <code>jax.device_put(..., jax.P('X', 'Y'))</code> 的接口。还有一种方式是写一个专门生成所需数组的函数，然后配合你期望的 <code>out_shardings</code> 对该函数做 <code>jit</code> 编译。</span>。<code>W</code> 沿收缩维（contracting dimension）做了 2 路分片，而 <code>In</code> 做了 8 路分片：沿输入批次维切分 4 路、沿收缩维切分 2 路。用我们熟悉的分片记号表示，即 W[D<sub>Y</sub>, F] 与 In[B<sub>X</sub>, D<sub>Y</sub>]，本质上是一种模型并行与数据并行的组合。</li>
 <li>如果这段代码运行在单台设备上，<code>matmul_square</code> 只需对输入逐元素平方再做一次普通的矩阵乘法。但由于我们将 <code>out_shardings</code> 指定为 <code>P('X', None)</code>，输出张量需要沿批次维分片、沿模型维复制（replicated），因此在计算末尾就必须执行一次 AllReduce。</li>
 </ol>
 <p>使用前几章的记号，底层执行流程大致如下：</p>
@@ -248,7 +248,7 @@ out = matmul_square(In, W)
 <p>Auto 模式与 Explicit 模式还可以通过 <code>jax.sharding.auto_axes</code> 和 <code>jax.sharding.explicit_axes</code> 这两个 API 灵活组合使用。想了解更多细节，强烈推荐阅读<a href="https://docs.jax.dev/en/latest/notebooks/explicit-sharding.html">这篇官方文档</a>。</p>
 <h3 id="manual-sharding-mode-via-shard-map">基于 shard_map 的手动分片模式（Manual sharding mode）</h3>
 <p>如果说 Shardy 是“交给编译器接管”的模式，那么 JAX 的 <a href="https://jax.readthedocs.io/en/latest/jep/14273-shard-map.html"><code>shard_map</code></a> 则是把控制权完完全全交到你手里。你依然像在 <code>jax.jit</code> 中那样指定输入的分片方式，但函数体内的所有通信都需要你亲手编写。<code>jax.jit</code> 提供的是跨设备的全局视角（global view），而 <code>shard_map</code> 提供的是单设备的局部视角（local per-device view）。</p>
-<p>先看下面这个例子，试着推演一下这个函数究竟做了什么：<button type="button" class="fn-ref" data-fn="2" aria-label="注释 2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> 如果你想在 Colab 中通过模拟网格亲手跑一遍这段代码，可以在单元格里先执行 <code>import jax; jax.config.update('jax_num_cpu_devices', 8)</code>。</span></p>
+<p>先看下面这个例子，试着推演一下这个函数究竟做了什么：<button type="button" class="fn-ref" id="fnref-2" data-fn="2" aria-label="注释 2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> 如果你想在 Colab 中通过模拟网格亲手跑一遍这段代码，可以在单元格里先执行 <code>import jax; jax.config.update('jax_num_cpu_devices', 8)</code>。</span></p>
 <pre><code class="hljs language-py"><span class="hljs-keyword">import</span> jax
 <span class="hljs-keyword">import</span> jax.numpy <span class="hljs-keyword">as</span> jnp
 
@@ -352,7 +352,7 @@ np.testing.assert_array_equal(shmapped_out, expected_out)
 <p>同样值得一提的是，在收缩维不做任何分片的情况下，纯矩阵乘法耗时为 <a href="https://imgur.com/a/i3gNKfq">224us</a>，也就是说我们的集合矩阵乘法已经极其接近无分片的理论基线了。这正是为了榨干 TPU 利用率而经常需要开展的一类典型性能工程优化。想看更多 <code>shard_map</code> 的实战案例，强烈推荐阅读<a href="https://jax.readthedocs.io/en/latest/notebooks/shard_map.html#example-1-all-gather-on-one-side">这篇教程</a>。</p>
 <p>下面准备了几道非常实用的实战练习题，不妨亲自动手用 <code>jax.jit</code> 或 <code>shard_map</code> 写一写！</p>
 <h2 id="实战练习题">实战练习题</h2>
-<p>这里挑选了一些与 JAX 并行编程相关的练习题（之后还会陆续补充）。完成这些练习需要一定数量的 TPU。由于 Colab 已不再免费提供 TPU v2-8 切片，建议使用 <a href="https://www.kaggle.com/">Kaggle</a>（目前依然免费提供）或申请一个 8 核 GCP TPU 切片。<button type="button" class="fn-ref" data-fn="3" aria-label="注释 3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> 如果你只是想在虚拟问题上模拟多设备网格，也可以在 CPU 上用 <code>import jax; jax.config.update('jax_num_cpu_devices', 8)</code> 虚拟出 8 个设备（需要 jax &gt;= 0.4.27 左右），不过这无法反映真实的硬件性能。</span> 从这里开始，我们假设你手头有 N 台可用设备。</p>
+<p>这里挑选了一些与 JAX 并行编程相关的练习题（之后还会陆续补充）。完成这些练习需要一定数量的 TPU。由于 Colab 已不再免费提供 TPU v2-8 切片，建议使用 <a href="https://www.kaggle.com/">Kaggle</a>（目前依然免费提供）或申请一个 8 核 GCP TPU 切片。<button type="button" class="fn-ref" id="fnref-3" data-fn="3" aria-label="注释 3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> 如果你只是想在虚拟问题上模拟多设备网格，也可以在 CPU 上用 <code>import jax; jax.config.update('jax_num_cpu_devices', 8)</code> 虚拟出 8 个设备（需要 jax &gt;= 0.4.27 左右），不过这无法反映真实的硬件性能。</span> 从这里开始，我们假设你手头有 N 台可用设备。</p>
 <p><strong>问题 1：</strong> 设 <strong>A</strong> 是一个形状为 float32[S<sub>X</sub>, D<sub>Y</sub>] 的激活张量，满足 <code>X * Y = N</code>。请完成以下两项任务：</p>
 <ol>
 <li>
@@ -491,7 +491,7 @@ np.testing.assert_array_equal(y1, y2)
 <p>与上述 AllReduce 集合矩阵乘法相对应的是 ReduceScatter 集合矩阵乘法，即 Tmp[B<sub>X</sub>, F<sub>Y</sub>] &lt;em&gt;<sub>F</sub> W2[F<sub>Y</sub>, D] -&gt; Out[B<sub>X</sub>, D<sub>Y</sub>]。它对应 Transformer 中的下投影（down-projection）矩阵。请在 JAX 中实现一个通信与计算重叠的集合版本，并注意只传输必要的最小数据量。</em>提示：尝试在累加结果的同时对中间结果做环置换（permute）。*</p>
 </li>
 <li>
-<p>将正文中的 AllGather 集合矩阵乘法与第（2）问的 ReduceScatter 集合矩阵乘法拼接起来，构建一个端到端且通信与计算重叠的 Transformer 块：In[B<sub>X</sub>, D<sub>Y</sub>] *<sub>D</sub> W<sub>in</sub>[D, F<sub>Y</sub>] *<sub>F</sub> W<sub>out</sub>[F<sub>Y</sub>, D] -&gt; Out[B<sub>X</sub>, D<sub>Y</sub>]。<button type="button" class="fn-ref" data-fn="4" aria-label="注释 4">[4]</button><span class="fn-inline" id="fn-inline-4" hidden><strong>[注 4]</strong> 与前文一样，由于此处省略了中间的非线性激活函数，我们并不能先合并计算 $W_{in} \cdot W_{out}$。</span> 与纯 <code>jax.jit</code> 实现相比，它快了多少？</p>
+<p>将正文中的 AllGather 集合矩阵乘法与第（2）问的 ReduceScatter 集合矩阵乘法拼接起来，构建一个端到端且通信与计算重叠的 Transformer 块：In[B<sub>X</sub>, D<sub>Y</sub>] *<sub>D</sub> W<sub>in</sub>[D, F<sub>Y</sub>] *<sub>F</sub> W<sub>out</sub>[F<sub>Y</sub>, D] -&gt; Out[B<sub>X</sub>, D<sub>Y</sub>]。<button type="button" class="fn-ref" id="fnref-4" data-fn="4" aria-label="注释 4">[4]</button><span class="fn-inline" id="fn-inline-4" hidden><strong>[注 4]</strong> 与前文一样，由于此处省略了中间的非线性激活函数，我们并不能先合并计算 $W_{in} \cdot W_{out}$。</span> 与纯 <code>jax.jit</code> 实现相比，它快了多少？</p>
 </li>
 </ol>
 <p><strong>问题 4：</strong> 上面实现的所有集合矩阵乘法都是单向的（unidirectional）：数据只沿着环的一个方向置换。请改写集合 AllReduce 矩阵乘法与集合 ReduceScatter 矩阵乘法，使其采用双向（bidirectional）通信。这样又能再提速多少？</p>
@@ -499,7 +499,7 @@ np.testing.assert_array_equal(y1, y2)
 
       </article>
 
-      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1">请注意我们创建它们的方式：在数组创建函数中传入 <code>device</code> 参数只是创建特定分片数组的方法之一。另一种方法是先正常用 <code>jnp.array(....)</code> 创建数组，再调用类似 <code>jax.device_put(..., jax.P('X', 'Y'))</code> 的接口。还有一种方式是写一个专门生成所需数组的函数，然后配合你期望的 <code>out_shardings</code> 对该函数做 <code>jit</code> 编译。</li><li id="fn-2">如果你想在 Colab 中通过模拟网格亲手跑一遍这段代码，可以在单元格里先执行 <code>import jax; jax.config.update('jax_num_cpu_devices', 8)</code>。</li><li id="fn-3">如果你只是想在虚拟问题上模拟多设备网格，也可以在 CPU 上用 <code>import jax; jax.config.update('jax_num_cpu_devices', 8)</code> 虚拟出 8 个设备（需要 jax &gt;= 0.4.27 左右），不过这无法反映真实的硬件性能。</li><li id="fn-4">与前文一样，由于此处省略了中间的非线性激活函数，我们并不能先合并计算 $W_{in} \cdot W_{out}$。</li></ol></section>
+      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1">请注意我们创建它们的方式：在数组创建函数中传入 <code>device</code> 参数只是创建特定分片数组的方法之一。另一种方法是先正常用 <code>jnp.array(....)</code> 创建数组，再调用类似 <code>jax.device_put(..., jax.P('X', 'Y'))</code> 的接口。还有一种方式是写一个专门生成所需数组的函数，然后配合你期望的 <code>out_shardings</code> 对该函数做 <code>jit</code> 编译。 <a class="fn-back" href="#fnref-1" title="跳回正文引用处" aria-label="返回正文注释 1 处">↩ 返回正文</a></li><li id="fn-2">如果你想在 Colab 中通过模拟网格亲手跑一遍这段代码，可以在单元格里先执行 <code>import jax; jax.config.update('jax_num_cpu_devices', 8)</code>。 <a class="fn-back" href="#fnref-2" title="跳回正文引用处" aria-label="返回正文注释 2 处">↩ 返回正文</a></li><li id="fn-3">如果你只是想在虚拟问题上模拟多设备网格，也可以在 CPU 上用 <code>import jax; jax.config.update('jax_num_cpu_devices', 8)</code> 虚拟出 8 个设备（需要 jax &gt;= 0.4.27 左右），不过这无法反映真实的硬件性能。 <a class="fn-back" href="#fnref-3" title="跳回正文引用处" aria-label="返回正文注释 3 处">↩ 返回正文</a></li><li id="fn-4">与前文一样，由于此处省略了中间的非线性激活函数，我们并不能先合并计算 $W_{in} \cdot W_{out}$。 <a class="fn-back" href="#fnref-4" title="跳回正文引用处" aria-label="返回正文注释 4 处">↩ 返回正文</a></li></ol></section>
       
       
     <nav class="chapter-pager" aria-label="章节导航">

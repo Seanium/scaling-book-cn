@@ -56,6 +56,20 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
+  // Back-links from bottom footnotes/references: auto-open ancestor <details> if needed
+  document.querySelectorAll('.fn-back').forEach(link => {
+    link.addEventListener('click', () => {
+      const targetId = link.getAttribute('href').slice(1);
+      const target = document.getElementById(targetId);
+      if (!target) return;
+      let parent = target.parentElement;
+      while (parent) {
+        if (parent.tagName === 'DETAILS') parent.open = true;
+        parent = parent.parentElement;
+      }
+    });
+  });
+
   // Code copy buttons
   document.querySelectorAll('.prose pre').forEach(pre => {
     if (pre.parentElement && pre.parentElement.classList.contains('code-block-wrap')) return;

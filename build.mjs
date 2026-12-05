@@ -255,13 +255,15 @@ function processChapterContent(rawBody, assetPrefix, bibMap, mdEngine) {
   });
 
   // 4. Replace <d-cite key="..."></d-cite> or <d-cite key="...">
+  const citeFirstRef = new Set();
   text = text.replace(/<d-cite\s+key="([^"]+)"\s*(?:\/>|>\s*<\/d-cite>|>(?!\s*<\/d-cite>))/g, (_, keyStr) => {
     const keys = keyStr.split(',').map(k => k.trim()).filter(Boolean);
     return keys.map(k => {
       if (!citedSet.has(k)) { citedSet.add(k); citedKeys.push(k); }
       const entry = bibMap[k];
       const label = entry ? entry.shortLabel : k;
-      return `<a class="cite-ref" href="#ref-${escapeHtml(k)}" title="${escapeHtml(entry ? entry.title : k)}">[${escapeHtml(label)}]</a>`;
+      const refIdAttr = !citeFirstRef.has(k) ? (citeFirstRef.add(k), ` id="citeref-${escapeHtml(k)}"`) : '';
+      return `<a class="cite-ref"${refIdAttr} href="#ref-${escapeHtml(k)}" title="${escapeHtml(entry ? entry.title : k)}">[${escapeHtml(label)}]</a>`;
     }).join(' ');
   });
 
@@ -270,7 +272,7 @@ function processChapterContent(rawBody, assetPrefix, bibMap, mdEngine) {
     const idx = footnotes.length + 1;
     const rendered = renderInlineProtected(inner.trim(), mdEngine);
     footnotes.push({ idx, html: rendered });
-    return `<button type="button" class="fn-ref" data-fn="${idx}" aria-label="注释 ${idx}">[${idx}]</button><span class="fn-inline" id="fn-inline-${idx}" hidden><strong>[注 ${idx}]</strong> ${rendered}</span>`;
+    return `<button type="button" class="fn-ref" id="fnref-${idx}" data-fn="${idx}" aria-label="注释 ${idx}">[${idx}]</button><span class="fn-inline" id="fn-inline-${idx}" hidden><strong>[注 ${idx}]</strong> ${rendered}</span>`;
   });
 
   // 5b. Render kramdown `markdown=1` HTML containers with proper nested-tag depth matching!
@@ -405,15 +407,16 @@ function buildPageHtml(ch, idx, rendered, bibMap, edition) {
     : `<aside class="toc-sidebar"></aside>`;
 
   const footnotesHtml = rendered.footnotes.length
-    ? `<section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol>${rendered.footnotes.map(f => `<li id="fn-${f.idx}">${f.html}</li>`).join('')}</ol></section>`
+    ? `<section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol>${rendered.footnotes.map(f => `<li id="fn-${f.idx}">${f.html} <a class="fn-back" href="#fnref-${f.idx}" title="跳回正文引用处" aria-label="返回正文注释 ${f.idx} 处">↩ 返回正文</a></li>`).join('')}</ol></section>`
     : '';
 
   const refsHtml = rendered.citedKeys.length
     ? `<section class="endnotes-section" id="references"><h2>参考文献（References）</h2><ol>${rendered.citedKeys.map(k => {
         const b = bibMap[k];
-        if (!b) return `<li id="ref-${escapeHtml(k)}">${escapeHtml(k)}</li>`;
+        const back = ` <a class="fn-back" href="#citeref-${escapeHtml(k)}" title="跳回正文引用处">↩ 返回正文</a>`;
+        if (!b) return `<li id="ref-${escapeHtml(k)}">${escapeHtml(k)}${back}</li>`;
         const parts = [b.author, b.year ? `(${b.year})` : '', `<strong>${escapeHtml(b.title)}</strong>`, b.journal].filter(Boolean);
-        return `<li id="ref-${escapeHtml(k)}">${parts.join('. ')}${b.url ? ` <a href="${escapeHtml(b.url)}" target="_blank" rel="noopener">[链接]</a>` : ''}</li>`;
+        return `<li id="ref-${escapeHtml(k)}">${parts.join('. ')}${b.url ? ` <a href="${escapeHtml(b.url)}" target="_blank" rel="noopener">[链接]</a>` : ''}${back}</li>`;
       }).join('')}</ol></section>`
     : '';
 

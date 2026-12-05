@@ -127,7 +127,7 @@ B               & \textrm{[P, M]} \\
 <li><strong>点积</strong> $x \cdot y = \sum_{p=1}^P x_p y_p$：执行 $P$ 次乘法与 $P$ 次加法（严格为 $P-1$ 次加法，大维度下忽略 $-1$），总计 <strong>$2P$ FLOPs</strong>。</li>
 <li><strong>矩阵-向量乘法</strong> $Ax$：对 $A$ 的 $N$ 行分别与 $x$ 做长度为 $P$ 的点积，总计 <strong>$2NP$ FLOPs</strong>。</li>
 <li><strong>矩阵-矩阵乘法</strong> $AB$：对 $B$ 的 $M$ 列分别执行矩阵-向量乘法，总计 <strong>$2NPM$ FLOPs</strong>。</li>
-<li><strong>一般张量缩并</strong>：对任意高维张量 $C$ 与 $D$，若部分轴为<span style="color:red"><strong>缩并维度（Contracting）</strong></span>、部分轴为<span style="color:blue"><strong>批处理维度（Batching）</strong></span>（例如 $C[\blue{GH}IJ\red{KL}] \cdot D[\blue{GH}MN\red{KL}]$），则总 FLOPs 等于所有出现过的维度长度乘积的 <strong>2 倍</strong>，其中批处理维度与缩并维度<strong>仅各计一次</strong>（上例为 $2\blue{GH}IJMN\red{KL}$）。若不存在缩并维度（仅为逐元素相乘），则没有系数 2。<button type="button" class="fn-ref" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> <b>缩并维度（Contracting dimensions）</b>是指运算过程中会被求和消去的轴（同时出现在两个输入中，但不会出现在输出中），例如矩阵乘法中的内维。<b>批处理维度（Batching dimensions）</b>是指同时出现在两个输入中并原样保留到输出的共享轴；它们用于索引彼此独立的子问题，因此在统计 FLOPs 时不会重复相乘。用 einsum 的语言来说：同时出现在两个输入和输出中的标签是批处理维度；同时出现在两个输入但未出现在输出中的标签是缩并维度。</span></li>
+<li><strong>一般张量缩并</strong>：对任意高维张量 $C$ 与 $D$，若部分轴为<span style="color:red"><strong>缩并维度（Contracting）</strong></span>、部分轴为<span style="color:blue"><strong>批处理维度（Batching）</strong></span>（例如 $C[\blue{GH}IJ\red{KL}] \cdot D[\blue{GH}MN\red{KL}]$），则总 FLOPs 等于所有出现过的维度长度乘积的 <strong>2 倍</strong>，其中批处理维度与缩并维度<strong>仅各计一次</strong>（上例为 $2\blue{GH}IJMN\red{KL}$）。若不存在缩并维度（仅为逐元素相乘），则没有系数 2。<button type="button" class="fn-ref" id="fnref-1" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> <b>缩并维度（Contracting dimensions）</b>是指运算过程中会被求和消去的轴（同时出现在两个输入中，但不会出现在输出中），例如矩阵乘法中的内维。<b>批处理维度（Batching dimensions）</b>是指同时出现在两个输入中并原样保留到输出的共享轴；它们用于索引彼此独立的子问题，因此在统计 FLOPs 时不会重复相乘。用 einsum 的语言来说：同时出现在两个输入和输出中的标签是批处理维度；同时出现在两个输入但未出现在输出中的标签是缩并维度。</span></li>
 </ul>
 <p>\[
 \begin{array}{ccc}
@@ -225,7 +225,7 @@ AB         & 2NPM & NP + PM \\
 <figure class="book-figure"><img src="../../assets/img/transformer-diagram.png" alt="图：标准 Transformer 单层的数据流与张量形状。红色标注缩并维度，蓝色标注批处理维度。每个算子的左上方为输入形状、右上方为权重形状、下方为输出形状（例如门控 einsum 的输入形状为 BTD，权重形状为 DF）。" loading="lazy" /><figcaption><b>图：</b>标准 Transformer 单层的数据流与张量形状。红色标注缩并维度，蓝色标注批处理维度。每个算子的左上方为输入形状、右上方为权重形状、下方为输出形状（例如门控 einsum 的输入形状为 BTD，权重形状为 DF）。</figcaption></figure>
 <p>现代 LLM 相对原始架构有三个关键设计变体，直接影响参数量与访存账本：</p>
 <div class="compare-grid">
-<div class="compare-card"><h4>① 门控 einsum（SwiGLU / GLU）<a class="cite-ref" href="#ref-glu" title="GLU Variants Improve Transformer">[Shazeer, 2020]</a></h4>
+<div class="compare-card"><h4>① 门控 einsum（SwiGLU / GLU）<a class="cite-ref" id="citeref-glu" href="#ref-glu" title="GLU Variants Improve Transformer">[Shazeer, 2020]</a></h4>
 <p>将升维投影拆为两个并行矩阵 $W_{\text{In1}}, W_{\text{In2}} \in \mathbb{R}^{D \times F}$，经激活函数后逐元素相乘实现<a href="https://arxiv.org/abs/2002.05202">门控机制</a>。</p>
 <ul>
 <li><strong>单层 MLP 参数</strong>：$3DF$（经典双矩阵 MLP 为 $2DF$，工程上常放大 $F$ 以保持总参数量一致）。</li>
@@ -235,8 +235,8 @@ AB         & 2NPM & NP + PM \\
 <div class="compare-card"><h4>② MHA / GQA / MQA 注意力头配置</h4>
 <ul>
 <li><strong>MHA</strong>：$K = N$，每个 Q 头对应独立的 K、V 头。</li>
-<li><strong><a href="https://arxiv.org/abs/1911.02150">MQA</a></strong> <a class="cite-ref" href="#ref-mqa" title="Fast Transformer decoding: One write-head is all you need">[Shazeer, 2019]</a>：$K = 1$，所有 $N$ 个 Q 头共享 1 组 K、V。</li>
-<li><strong><a href="https://arxiv.org/abs/2305.13245">GQA / GMQA</a></strong> <a class="cite-ref" href="#ref-gmqa" title="GQA: Training generalized multi-query transformer models from multi-head checkpoints">[Ainslie et al., 2023]</a>：$K$ 整除 $N$，每 $G = N/K$ 个 Q 头共享 1 组 K、V。</li>
+<li><strong><a href="https://arxiv.org/abs/1911.02150">MQA</a></strong> <a class="cite-ref" id="citeref-mqa" href="#ref-mqa" title="Fast Transformer decoding: One write-head is all you need">[Shazeer, 2019]</a>：$K = 1$，所有 $N$ 个 Q 头共享 1 组 K、V。</li>
+<li><strong><a href="https://arxiv.org/abs/2305.13245">GQA / GMQA</a></strong> <a class="cite-ref" id="citeref-gmqa" href="#ref-gmqa" title="GQA: Training generalized multi-query transformer models from multi-head checkpoints">[Ainslie et al., 2023]</a>：$K$ 整除 $N$，每 $G = N/K$ 个 Q 头共享 1 组 K、V。</li>
 <li><em>注</em>：自注意力满足 $T = S$；交叉注意力中 $T$ 与 $S$ 可以不同。</li>
 </ul>
 </div>
@@ -335,7 +335,7 @@ A[B,T,\red{D}] \cdot W_{unembed}[\red{D}, V] & 6BTDV & DV \\
 <p>上述比值 $\frac{T}{8D}$ 表明：随着模型宽度 $D$ 增大，线性层 FLOPs 按 $O(D^2)$ 增长，而点积注意力仅按 $O(D)$ 增长，因此大模型中注意力的相对占比反而更低：</p>
 <ul>
 <li>当 $D \approx 8192$ 时，临界长度在 <strong>$T \approx 64\text{K}$ tokens</strong>；</li>
-<li>当模型较小（如 Gemma-27B，$D = 4608$）时，临界长度下降至 <strong>$T \approx 37\text{K}$ tokens</strong>。<button type="button" class="fn-ref" data-fn="2" aria-label="注释 2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> 请注意，一些现代开源模型引入了局部注意力（Local Attention）或其他优化手段，降低了注意力开销，从而改变了这一屋顶线比例。</span></li>
+<li>当模型较小（如 Gemma-27B，$D = 4608$）时，临界长度下降至 <strong>$T \approx 37\text{K}$ tokens</strong>。<button type="button" class="fn-ref" id="fnref-2" data-fn="2" aria-label="注释 2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> 请注意，一些现代开源模型引入了局部注意力（Local Attention）或其他优化手段，降低了注意力开销，从而改变了这一屋顶线比例。</span></li>
 </ul>
 <p>至于长上下文带来的显存与访存瓶颈，将在<a href="#appendix-a-how-does-flash-attention-work">附录 A</a>通过 FlashAttention 展开分析。</p>
 </div>
@@ -399,12 +399,12 @@ A[B,T,\red{D}] \cdot W_{unembed}[\red{D}, V] & 6BTDV & DV \\
 <div class="interactive-widget" data-widget="transformer-math"></div>
 <hr>
 <h2 id="05-进阶架构数学混合专家moe与梯度检查点"><span class="step-badge">05</span> 进阶架构数学：混合专家（MoE）与梯度检查点</h2>
-<h3 id="1-稀疏性与混合专家模型moeshazeer-et-al-2017">1. 稀疏性与混合专家模型（MoE）<a class="cite-ref" href="#ref-moe" title="Outrageously large neural networks: The Sparsely-Gated Mixture-of-experts layer">[Shazeer et al., 2017]</a></h3>
+<h3 id="1-稀疏性与混合专家模型moeshazeer-et-al-2017">1. 稀疏性与混合专家模型（MoE）<a class="cite-ref" id="citeref-moe" href="#ref-moe" title="Outrageously large neural networks: The Sparsely-Gated Mixture-of-experts layer">[Shazeer et al., 2017]</a></h3>
 <p>在一阶近似下，<strong>MoE 模型等价于将标准 Transformer 每层的单个稠密 MLP 替换为 $E$ 个独立 MLP（专家）</strong>，并由门控路由器对每个 token 动态选择激活其中的 $k$ 个专家（满足 $k \ll E$）。</p>
 <ul>
 <li><strong>稀疏度（Sparsity）</strong>：定义为 $E / k$，工程中常取 $8 \sim 64$（例如 <a href="https://arxiv.org/pdf/2412.19437">DeepSeek-V3</a> 等效于 $E = 256,\; k = 8$，稀疏度为 $32$）。</li>
 <li><strong>参数与算力解耦</strong>：相比单个专家，MoE 层的总参数量扩大了 $O(E)$ 倍（$3EDF$），而单 token 实际触发的激活参数与 FLOPs 仅乘以 $k$（单层训练约 $18kBTDF$）。</li>
-<li><strong>新增通信开销</strong>：MoE 在专家层前后各引入一次 <code>AllToAll</code> 集体通信，分别用于将 token 发送至目标专家所在设备以及将专家输出路由回原设备。<button type="button" class="fn-ref" data-fn="3" aria-label="注释 3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> 严格来说，只有当我们沿着与专家并行相同的网格轴进行数据分片或序列分片时，才会触发这种通信。</span> 如<a href="../sharding">Part 3</a>所推导的，在单条双向环形互联轴上，一次 <code>AllToAll</code> 的通信代价仅为同数据量 <code>AllGather</code> 的 <strong>1/4</strong>。</li>
+<li><strong>新增通信开销</strong>：MoE 在专家层前后各引入一次 <code>AllToAll</code> 集体通信，分别用于将 token 发送至目标专家所在设备以及将专家输出路由回原设备。<button type="button" class="fn-ref" id="fnref-3" data-fn="3" aria-label="注释 3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> 严格来说，只有当我们沿着与专家并行相同的网格轴进行数据分片或序列分片时，才会触发这种通信。</span> 如<a href="../sharding">Part 3</a>所推导的，在单条双向环形互联轴上，一次 <code>AllToAll</code> 的通信代价仅为同数据量 <code>AllGather</code> 的 <strong>1/4</strong>。</li>
 </ul>
 <figure class="book-figure img-small"><img src="../../assets/img/moe.png" alt="图：含 $n$ 个专家的 MoE 层结构。门控路由器将每个 token 路由至 $k$ 个专家，并对这 $k$ 个 MLP 的输出加权求和。总参数量是单个专家的 $n$ 倍，单 token 仅激活其中的 $k$ 个专家。图片来源。" loading="lazy" /><figcaption><b>图：</b>含 $n$ 个专家的 MoE 层结构。门控路由器将每个 token 路由至 $k$ 个专家，并对这 $k$ 个 MLP 的输出加权求和。总参数量是单个专家的 $n$ 倍，单 token 仅激活其中的 $k$ 个专家。<a href="https://deepgram.com/learn/mixture-of-experts-ml-model-guide">图片来源</a>。</figcaption></figure>
 <h3 id="2-梯度检查点gradient-checkpointing-rematerialization">2. 梯度检查点（Gradient Checkpointing / Rematerialization）</h3>
@@ -604,8 +604,8 @@ N_{\text{param}} &\approx L \cdot (3DF + 4DNH + 2D) + 2DV \\
 
       </article>
 
-      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1"><b>缩并维度（Contracting dimensions）</b>是指运算过程中会被求和消去的轴（同时出现在两个输入中，但不会出现在输出中），例如矩阵乘法中的内维。<b>批处理维度（Batching dimensions）</b>是指同时出现在两个输入中并原样保留到输出的共享轴；它们用于索引彼此独立的子问题，因此在统计 FLOPs 时不会重复相乘。用 einsum 的语言来说：同时出现在两个输入和输出中的标签是批处理维度；同时出现在两个输入但未出现在输出中的标签是缩并维度。</li><li id="fn-2">请注意，一些现代开源模型引入了局部注意力（Local Attention）或其他优化手段，降低了注意力开销，从而改变了这一屋顶线比例。</li><li id="fn-3">严格来说，只有当我们沿着与专家并行相同的网格轴进行数据分片或序列分片时，才会触发这种通信。</li></ol></section>
-      <section class="endnotes-section" id="references"><h2>参考文献（References）</h2><ol><li id="ref-glu">Shazeer, Noam. (2020). <strong>GLU Variants Improve Transformer</strong>. arXiv [cs.LG]</li><li id="ref-mqa">Shazeer, Noam. (2019). <strong>Fast Transformer decoding: One write-head is all you need</strong>. arXiv [cs.NE]</li><li id="ref-gmqa">Ainslie, Joshua and Lee-Thorp, James and de Jong, Michiel and Zemlyanskiy, Yury and Lebrón, Federico and Sanghai, Sumit. (2023). <strong>GQA: Training generalized multi-query transformer models from multi-head checkpoints</strong>. arXiv [cs.CL]</li><li id="ref-moe">Shazeer, Noam and Mirhoseini, Azalia and Maziarz, Krzysztof and Davis, Andy and Le, Quoc and Hinton, Geoffrey and Dean, Jeff. (2017). <strong>Outrageously large neural networks: The Sparsely-Gated Mixture-of-experts layer</strong>. arXiv [cs.LG]</li></ol></section>
+      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1"><b>缩并维度（Contracting dimensions）</b>是指运算过程中会被求和消去的轴（同时出现在两个输入中，但不会出现在输出中），例如矩阵乘法中的内维。<b>批处理维度（Batching dimensions）</b>是指同时出现在两个输入中并原样保留到输出的共享轴；它们用于索引彼此独立的子问题，因此在统计 FLOPs 时不会重复相乘。用 einsum 的语言来说：同时出现在两个输入和输出中的标签是批处理维度；同时出现在两个输入但未出现在输出中的标签是缩并维度。 <a class="fn-back" href="#fnref-1" title="跳回正文引用处" aria-label="返回正文注释 1 处">↩ 返回正文</a></li><li id="fn-2">请注意，一些现代开源模型引入了局部注意力（Local Attention）或其他优化手段，降低了注意力开销，从而改变了这一屋顶线比例。 <a class="fn-back" href="#fnref-2" title="跳回正文引用处" aria-label="返回正文注释 2 处">↩ 返回正文</a></li><li id="fn-3">严格来说，只有当我们沿着与专家并行相同的网格轴进行数据分片或序列分片时，才会触发这种通信。 <a class="fn-back" href="#fnref-3" title="跳回正文引用处" aria-label="返回正文注释 3 处">↩ 返回正文</a></li></ol></section>
+      <section class="endnotes-section" id="references"><h2>参考文献（References）</h2><ol><li id="ref-glu">Shazeer, Noam. (2020). <strong>GLU Variants Improve Transformer</strong>. arXiv [cs.LG] <a class="fn-back" href="#citeref-glu" title="跳回正文引用处">↩ 返回正文</a></li><li id="ref-mqa">Shazeer, Noam. (2019). <strong>Fast Transformer decoding: One write-head is all you need</strong>. arXiv [cs.NE] <a class="fn-back" href="#citeref-mqa" title="跳回正文引用处">↩ 返回正文</a></li><li id="ref-gmqa">Ainslie, Joshua and Lee-Thorp, James and de Jong, Michiel and Zemlyanskiy, Yury and Lebrón, Federico and Sanghai, Sumit. (2023). <strong>GQA: Training generalized multi-query transformer models from multi-head checkpoints</strong>. arXiv [cs.CL] <a class="fn-back" href="#citeref-gmqa" title="跳回正文引用处">↩ 返回正文</a></li><li id="ref-moe">Shazeer, Noam and Mirhoseini, Azalia and Maziarz, Krzysztof and Davis, Andy and Le, Quoc and Hinton, Geoffrey and Dean, Jeff. (2017). <strong>Outrageously large neural networks: The Sparsely-Gated Mixture-of-experts layer</strong>. arXiv [cs.LG] <a class="fn-back" href="#citeref-moe" title="跳回正文引用处">↩ 返回正文</a></li></ol></section>
       
     <nav class="chapter-pager" aria-label="章节导航">
       <a class="pager-card prev" href="../sharding/"><span class="pager-dir">← 上一章 (Part 3)</span><span class="pager-title">分片矩阵乘法</span></a>

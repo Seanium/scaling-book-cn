@@ -125,7 +125,7 @@
 </tr>
 </tbody>
 </table></div>
-<p>让我们从一个最简单的问题开始：<strong>应该选用什么硬件来做推理服务？</strong> 答案基本可以归结为一句话：哪款硬件的单位美元算力（FLOPs / dollar）最便宜，就选哪款。<button type="button" class="fn-ref" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 这并不总是绝对成立——有时更大的 HBM 容量或更高的 ICI 带宽比纯算力更关键，但总体而言这是一个非常好的经验法则。</span> 正因如此，我们通常会选择在 TPU v5e 上部署推理服务，它是我们目前专攻推理场景的芯片（以下价格取自 2025 年 2 月的 <a href="https://cloud.google.com/tpu/pricing">Google Cloud 定价页面</a>）：</p>
+<p>让我们从一个最简单的问题开始：<strong>应该选用什么硬件来做推理服务？</strong> 答案基本可以归结为一句话：哪款硬件的单位美元算力（FLOPs / dollar）最便宜，就选哪款。<button type="button" class="fn-ref" id="fnref-1" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 这并不总是绝对成立——有时更大的 HBM 容量或更高的 ICI 带宽比纯算力更关键，但总体而言这是一个非常好的经验法则。</span> 正因如此，我们通常会选择在 TPU v5e 上部署推理服务，它是我们目前专攻推理场景的芯片（以下价格取自 2025 年 2 月的 <a href="https://cloud.google.com/tpu/pricing">Google Cloud 定价页面</a>）：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -410,7 +410,7 @@ throughput = batch_sizes / (latency * num_chips)
 
       </article>
 
-      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1">这并不总是绝对成立——有时更大的 HBM 容量或更高的 ICI 带宽比纯算力更关键，但总体而言这是一个非常好的经验法则。</li></ol></section>
+      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1">这并不总是绝对成立——有时更大的 HBM 容量或更高的 ICI 带宽比纯算力更关键，但总体而言这是一个非常好的经验法则。 <a class="fn-back" href="#fnref-1" title="跳回正文引用处" aria-label="返回正文注释 1 处">↩ 返回正文</a></li></ol></section>
       
       
     <nav class="chapter-pager" aria-label="章节导航">

@@ -114,12 +114,12 @@
 <p>深度网络本质上是大规模矩阵乘法，由浮点乘法与加法（FLOPs）构成。计算耗时为：</p>
 <p>\[T_\text{math} = \frac{\text{Computation FLOPs}}{\text{Accelerator FLOPs/s}}\]</p>
 <ul>
-<li><strong>NVIDIA H100</strong>：约 <code>9.89e14</code> bf16<button type="button" class="fn-ref" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> bf16 是 <a href="https://en.wikipedia.org/wiki/Bfloat16_floating-point_format">bfloat16</a> 的简称，它是机器学习中常用的一种 16 位浮点格式。</span> FLOPs/s → 执行 <code>1e12</code> FLOPs 耗时 <code>1e12 / 9.89e14 = 1.01ms</code>。</li>
-<li><strong>TPU v6e</strong>：约 <code>9.1e14</code> bf16 FLOPs/s → 执行 <code>1e12</code> FLOPs 耗时 <code>1e12 / 9.1e14 = 1.1ms</code>。<button type="button" class="fn-ref" data-fn="2" aria-label="注释 2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> H100 和 B200 在实际使用中通常只能达到标称峰值 FLOPs 的 80%–85% 左右，而 TPU 在正常使用下可以更接近 95%。此外，这些芯片的定价各不相同，此处的对比并未按成本进行归一化。</span></li>
+<li><strong>NVIDIA H100</strong>：约 <code>9.89e14</code> bf16<button type="button" class="fn-ref" id="fnref-1" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> bf16 是 <a href="https://en.wikipedia.org/wiki/Bfloat16_floating-point_format">bfloat16</a> 的简称，它是机器学习中常用的一种 16 位浮点格式。</span> FLOPs/s → 执行 <code>1e12</code> FLOPs 耗时 <code>1e12 / 9.89e14 = 1.01ms</code>。</li>
+<li><strong>TPU v6e</strong>：约 <code>9.1e14</code> bf16 FLOPs/s → 执行 <code>1e12</code> FLOPs 耗时 <code>1e12 / 9.1e14 = 1.1ms</code>。<button type="button" class="fn-ref" id="fnref-2" data-fn="2" aria-label="注释 2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> H100 和 B200 在实际使用中通常只能达到标称峰值 FLOPs 的 80%–85% 左右，而 TPU 在正常使用下可以更接近 95%。此外，这些芯片的定价各不相同，此处的对比并未按成本进行归一化。</span></li>
 </ul>
 </div>
 <div class="compare-card"><h4>2. 芯片内通信（HBM 带宽）</h4>
-<p><em>在单颗芯片内部</em>，张量需在主显存（HBM）<button type="button" class="fn-ref" data-fn="3" aria-label="注释 3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> NVIDIA 也将其称为“显存带宽（memory bandwidth）”。</span>与计算核心之间往返搬运：</p>
+<p><em>在单颗芯片内部</em>，张量需在主显存（HBM）<button type="button" class="fn-ref" id="fnref-3" data-fn="3" aria-label="注释 3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> NVIDIA 也将其称为“显存带宽（memory bandwidth）”。</span>与计算核心之间往返搬运：</p>
 <ul>
 <li><strong>NVIDIA H100</strong>：<a href="https://www.nvidia.com/en-us/data-center/h100/">约 3.35 TB/s</a></li>
 <li><strong>TPU v6e</strong>：<a href="https://cloud.google.com/tpu/docs/v6e">约 1.6 TB/s</a></li>
@@ -143,7 +143,7 @@
 <p>在完美重叠假设下：</p>
 <ul>
 <li>若 $T_\text{math} > T_\text{comms}$，硬件算力满载，称为<strong>计算受限（compute-bound）</strong>；</li>
-<li>若 $T_\text{comms} > T_\text{math}$，计算单元等待数据，称为<strong>通信受限（communication-bound）</strong><button type="button" class="fn-ref" data-fn="4" aria-label="注释 4">[4]</button><span class="fn-inline" id="fn-inline-4" hidden><strong>[注 4]</strong> 本书通篇将“通信受限（communication-bound）”、“comms-bound”、“访存受限（memory-bound）”和“带宽受限（bandwidth-bound）”作为同义词互换使用。</span>。</li>
+<li>若 $T_\text{comms} > T_\text{math}$，计算单元等待数据，称为<strong>通信受限（communication-bound）</strong><button type="button" class="fn-ref" id="fnref-4" data-fn="4" aria-label="注释 4">[4]</button><span class="fn-inline" id="fn-inline-4" hidden><strong>[注 4]</strong> 本书通篇将“通信受限（communication-bound）”、“comms-bound”、“访存受限（memory-bound）”和“带宽受限（bandwidth-bound）”作为同义词互换使用。</span>。</li>
 </ul>
 <p>为了把“算法特性”与“硬件参数”解耦，我们定义<strong>算术强度（Arithmetic Intensity，又称操作强度 Operational Intensity）</strong>——每搬运 1 字节数据所执行的浮点运算次数（FLOPs/byte）：</p>
 <div class="formula-card"><p class="box-label">核心公式 · 算术强度与硬件临界点逐步推导</p>
@@ -222,13 +222,13 @@ P(I) &= \frac{\text{FLOPs}}{T_\text{lower}} = \frac{\text{FLOPs}}{\max\!\left(\d
 <p><strong>第 1 步：精确统计 FLOPs</strong></p>
 <p>输出矩阵 $Z$ 有 $B \times F$ 个标量元素。每个元素 $Z_{i,j} = \sum_{k=1}^{D} X_{i,k} Y_{k,j}$ 是一次长度为 $D$ 的向量内积，需要 $D$ 次乘法和 $D - 1$ 次加法，即 $2D - 1$ 次 FLOPs。因此总计算量为：</p>
 <p>\[\text{Total FLOPs} = BF(2D - 1) = 2BDF - BF \approx \mathbf{2BDF}\]</p>
-<p>（当 $D \gg 1$ 时，$BF$ 项微不足道；详见<a href="../transformers/">第 4 部分</a>。<button type="button" class="fn-ref" data-fn="5" aria-label="注释 5">[5]</button><span class="fn-inline" id="fn-inline-5" hidden><strong>[注 5]</strong> 严格来说，我们执行的是 $BF \times (2D - 1)$ 次 FLOPs，来自 $BDF$ 次乘法和 $BF(D-1)$ 次加法，但 $2BDF$ 已经足够精确。</span>）</p>
+<p>（当 $D \gg 1$ 时，$BF$ 项微不足道；详见<a href="../transformers/">第 4 部分</a>。<button type="button" class="fn-ref" id="fnref-5" data-fn="5" aria-label="注释 5">[5]</button><span class="fn-inline" id="fn-inline-5" hidden><strong>[注 5]</strong> 严格来说，我们执行的是 $BF \times (2D - 1)$ 次 FLOPs，来自 $BDF$ 次乘法和 $BF(D-1)$ 次加法，但 $2BDF$ 已经足够精确。</span>）</p>
 <p><strong>第 2 步：精确统计 HBM 访存字节数</strong></p>
 <p>在 bf16 格式下，每个标量元素占 <strong>2 字节</strong>：</p>
 <ul>
 <li>从 HBM 读取激活矩阵 $X[B, D]$：$2BD$ 字节；</li>
 <li>从 HBM 读取权重矩阵 $Y[D, F]$：$2DF$ 字节；</li>
-<li>将输出矩阵 $Z[B, F]$ 写回 HBM：尽管 MXU 内部以 fp32 精度累加，但写回 HBM 前通常会向下转型为 bf16，占 $2BF$ 字节。<button type="button" class="fn-ref" data-fn="6" aria-label="注释 6">[6]</button><span class="fn-inline" id="fn-inline-6" hidden><strong>[注 6]</strong> 尽管矩阵乘法的累加结果在技术上是 float32，但我们在将其写回 HBM 之前通常会向下转换为 bfloat16。</span></li>
+<li>将输出矩阵 $Z[B, F]$ 写回 HBM：尽管 MXU 内部以 fp32 精度累加，但写回 HBM 前通常会向下转型为 bf16，占 $2BF$ 字节。<button type="button" class="fn-ref" id="fnref-6" data-fn="6" aria-label="注释 6">[6]</button><span class="fn-inline" id="fn-inline-6" hidden><strong>[注 6]</strong> 尽管矩阵乘法的累加结果在技术上是 float32，但我们在将其写回 HBM 之前通常会向下转换为 bfloat16。</span></li>
 </ul>
 <p>总访存量 $= 2BD + 2DF + 2BF$ 字节。</p>
 <p><strong>第 3 步：精确算术强度与 $B \ll D, F$ 渐近化简</strong></p>
@@ -246,7 +246,7 @@ P(I) &= \frac{\text{FLOPs}}{T_\text{lower}} = \frac{\text{FLOPs}}{\max\!\left(\d
 <h3 id="工程落地必须牢记的-4-个关键细微之处">工程落地必须牢记的 4 个关键细微之处</h3>
 <div class="compare-grid">
 <div class="compare-card"><h4>① $B$ 是 Token 总数，而非序列条数</h4>
-<p>绝大多数屋顶线只取决于参与同一次线性投影的 <strong>token 总数</strong>，而不区分它们来自同一条长序列还是多条短序列。<button type="button" class="fn-ref" data-fn="7" aria-label="注释 7">[7]</button><span class="fn-inline" id="fn-inline-7" hidden><strong>[注 7]</strong> 请注意，这里的批次大小<em>并非</em>通常意义下以“序列条数”计量的 batch size。事实证明，大多数屋顶线只取决于 token 总数，而不管这些 token 属于同一条序列还是不同序列。</span></p>
+<p>绝大多数屋顶线只取决于参与同一次线性投影的 <strong>token 总数</strong>，而不区分它们来自同一条长序列还是多条短序列。<button type="button" class="fn-ref" id="fnref-7" data-fn="7" aria-label="注释 7">[7]</button><span class="fn-inline" id="fn-inline-7" hidden><strong>[注 7]</strong> 请注意，这里的批次大小<em>并非</em>通常意义下以“序列条数”计量的 batch size。事实证明，大多数屋顶线只取决于 token 总数，而不管这些 token 属于同一条序列还是不同序列。</span></p>
 <p><em>例</em>：在 2048 张 GPU 上运行 512 条长度为 4096 的序列 → 全局批次大小是 <code>512 × 4096 = 2M tokens</code>，而分摊到每份副本的本地批次大小为 <strong>1k tokens</strong>（远高于 295，稳稳处于计算受限区）。</p>
 </div>
 <div class="compare-card"><h4>② 为什么强调“单副本（per-replica）”？</h4>
@@ -273,7 +273,7 @@ P(I) &= \frac{\text{FLOPs}}{T_\text{lower}} = \frac{\text{FLOPs}}{\max\!\left(\d
 <p>两颗芯片各自算完本地半程矩阵乘后，只需把得到的<strong>部分和（partial sums）</strong> <code>Z0</code>、<code>Z1</code>（各占 $\text{bf16}[B, F]$）通过片间网络互相拷贝并相加。假设单卡峰值算力 <code>1.97e14</code> FLOPs/s，双向通信中每个方向的拷贝带宽为 <code>4.5e10</code> Bytes/s：</p>
 <div class="formula-card"><p class="box-label">逐步推导 · 2 卡 $D$ 维切分的网络屋顶线（$B$ 与 $F$ 为何精确抵消）</p>
 <p><strong>第 1 步：单卡计算耗时 $T_\text{math}$</strong></p>
-<p>每颗芯片执行的收缩维度减半为 $D/2$，本地计算量为 $2 \cdot B \cdot (D/2) \cdot F = BDF$ FLOPs（忽略两份部分和相加所需的微小 $BF$ 次加法<button type="button" class="fn-ref" data-fn="8" aria-label="注释 8">[8]</button><span class="fn-inline" id="fn-inline-8" hidden><strong>[注 8]</strong> 我们这里忽略了将两个部分和相加所需的 FLOPs（即额外的一次 BF 加法），因为这几乎可以忽略不计。</span>）：</p>
+<p>每颗芯片执行的收缩维度减半为 $D/2$，本地计算量为 $2 \cdot B \cdot (D/2) \cdot F = BDF$ FLOPs（忽略两份部分和相加所需的微小 $BF$ 次加法<button type="button" class="fn-ref" id="fnref-8" data-fn="8" aria-label="注释 8">[8]</button><span class="fn-inline" id="fn-inline-8" hidden><strong>[注 8]</strong> 我们这里忽略了将两个部分和相加所需的 FLOPs（即额外的一次 BF 加法），因为这几乎可以忽略不计。</span>）：</p>
 <p>\[T_\text{math} = \frac{2BDF}{2 \cdot \text{Accelerator FLOPs/s}} = \frac{BDF}{1.97 \times 10^{14}}\]</p>
 <p><strong>第 2 步：跨芯片通信耗时 $T_\text{comms}$</strong></p>
 <p>每颗芯片需要向外发送一份完整的部分和张量 $\text{bf16}[B, F]$，字节数为 $2BF$（全双工链路同时双向收发，故直接除以单向带宽）：</p>
@@ -344,7 +344,7 @@ P(I) &= \frac{\text{FLOPs}}{T_\text{lower}} = \frac{\text{FLOPs}}{\max\!\left(\d
 </table></div>
 <hr>
 <h2 id="05-几道经典练习题附完整推导与代码"><span class="step-badge">05</span> 几道经典练习题（附完整推导与代码）</h2>
-<p>全书统一使用简化的 einsum 记号 $A \cdot_D B$ 表示两个张量沿 $D$ 维做乘加收缩<button type="button" class="fn-ref" data-fn="9" aria-label="注释 9">[9]</button><span class="fn-inline" id="fn-inline-9" hidden><strong>[注 9]</strong> 在此处及全书中，我们都会使用记号 $A \cdot_D B$ 来表示该乘法是在 $D$ 维度上进行收缩（contraction）。这是一种对 einsum 记法的简化借用。</span>。</p>
+<p>全书统一使用简化的 einsum 记号 $A \cdot_D B$ 表示两个张量沿 $D$ 维做乘加收缩<button type="button" class="fn-ref" id="fnref-9" data-fn="9" aria-label="注释 9">[9]</button><span class="fn-inline" id="fn-inline-9" hidden><strong>[注 9]</strong> 在此处及全书中，我们都会使用记号 $A \cdot_D B$ 来表示该乘法是在 $D$ 维度上进行收缩（contraction）。这是一种对 einsum 记法的简化借用。</span>。</p>
 <h3 id="练习-1-int8-矩阵乘法全量化为何临界-b-不变">练习 1 · int8 矩阵乘法（全量化为何临界 $B$ 不变？）</h3>
 <p>假设我们要以 <strong>int8 精度</strong>（每个参数 1 字节）而非 bf16（2 字节）执行矩阵乘法 $X[B, D] \cdot_D Y[D, F] \to Z[B, F]$。已知 HBM 带宽为 <code>8.2e11</code> bytes/s，int8 峰值算力为 <code>3.94e14</code> OPs/s（约为 bf16 的 2 倍）。请回答：</p>
 <ol>
@@ -459,7 +459,7 @@ plt.grid()
 
       </article>
 
-      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1">bf16 是 <a href="https://en.wikipedia.org/wiki/Bfloat16_floating-point_format">bfloat16</a> 的简称，它是机器学习中常用的一种 16 位浮点格式。</li><li id="fn-2">H100 和 B200 在实际使用中通常只能达到标称峰值 FLOPs 的 80%–85% 左右，而 TPU 在正常使用下可以更接近 95%。此外，这些芯片的定价各不相同，此处的对比并未按成本进行归一化。</li><li id="fn-3">NVIDIA 也将其称为“显存带宽（memory bandwidth）”。</li><li id="fn-4">本书通篇将“通信受限（communication-bound）”、“comms-bound”、“访存受限（memory-bound）”和“带宽受限（bandwidth-bound）”作为同义词互换使用。</li><li id="fn-5">严格来说，我们执行的是 $BF \times (2D - 1)$ 次 FLOPs，来自 $BDF$ 次乘法和 $BF(D-1)$ 次加法，但 $2BDF$ 已经足够精确。</li><li id="fn-6">尽管矩阵乘法的累加结果在技术上是 float32，但我们在将其写回 HBM 之前通常会向下转换为 bfloat16。</li><li id="fn-7">请注意，这里的批次大小<em>并非</em>通常意义下以“序列条数”计量的 batch size。事实证明，大多数屋顶线只取决于 token 总数，而不管这些 token 属于同一条序列还是不同序列。</li><li id="fn-8">我们这里忽略了将两个部分和相加所需的 FLOPs（即额外的一次 BF 加法），因为这几乎可以忽略不计。</li><li id="fn-9">在此处及全书中，我们都会使用记号 $A \cdot_D B$ 来表示该乘法是在 $D$ 维度上进行收缩（contraction）。这是一种对 einsum 记法的简化借用。</li></ol></section>
+      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1">bf16 是 <a href="https://en.wikipedia.org/wiki/Bfloat16_floating-point_format">bfloat16</a> 的简称，它是机器学习中常用的一种 16 位浮点格式。 <a class="fn-back" href="#fnref-1" title="跳回正文引用处" aria-label="返回正文注释 1 处">↩ 返回正文</a></li><li id="fn-2">H100 和 B200 在实际使用中通常只能达到标称峰值 FLOPs 的 80%–85% 左右，而 TPU 在正常使用下可以更接近 95%。此外，这些芯片的定价各不相同，此处的对比并未按成本进行归一化。 <a class="fn-back" href="#fnref-2" title="跳回正文引用处" aria-label="返回正文注释 2 处">↩ 返回正文</a></li><li id="fn-3">NVIDIA 也将其称为“显存带宽（memory bandwidth）”。 <a class="fn-back" href="#fnref-3" title="跳回正文引用处" aria-label="返回正文注释 3 处">↩ 返回正文</a></li><li id="fn-4">本书通篇将“通信受限（communication-bound）”、“comms-bound”、“访存受限（memory-bound）”和“带宽受限（bandwidth-bound）”作为同义词互换使用。 <a class="fn-back" href="#fnref-4" title="跳回正文引用处" aria-label="返回正文注释 4 处">↩ 返回正文</a></li><li id="fn-5">严格来说，我们执行的是 $BF \times (2D - 1)$ 次 FLOPs，来自 $BDF$ 次乘法和 $BF(D-1)$ 次加法，但 $2BDF$ 已经足够精确。 <a class="fn-back" href="#fnref-5" title="跳回正文引用处" aria-label="返回正文注释 5 处">↩ 返回正文</a></li><li id="fn-6">尽管矩阵乘法的累加结果在技术上是 float32，但我们在将其写回 HBM 之前通常会向下转换为 bfloat16。 <a class="fn-back" href="#fnref-6" title="跳回正文引用处" aria-label="返回正文注释 6 处">↩ 返回正文</a></li><li id="fn-7">请注意，这里的批次大小<em>并非</em>通常意义下以“序列条数”计量的 batch size。事实证明，大多数屋顶线只取决于 token 总数，而不管这些 token 属于同一条序列还是不同序列。 <a class="fn-back" href="#fnref-7" title="跳回正文引用处" aria-label="返回正文注释 7 处">↩ 返回正文</a></li><li id="fn-8">我们这里忽略了将两个部分和相加所需的 FLOPs（即额外的一次 BF 加法），因为这几乎可以忽略不计。 <a class="fn-back" href="#fnref-8" title="跳回正文引用处" aria-label="返回正文注释 8 处">↩ 返回正文</a></li><li id="fn-9">在此处及全书中，我们都会使用记号 $A \cdot_D B$ 来表示该乘法是在 $D$ 维度上进行收缩（contraction）。这是一种对 einsum 记法的简化借用。 <a class="fn-back" href="#fnref-9" title="跳回正文引用处" aria-label="返回正文注释 9 处">↩ 返回正文</a></li></ol></section>
       
       
     <nav class="chapter-pager" aria-label="章节导航">

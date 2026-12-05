@@ -741,9 +741,35 @@ body {
   vertical-align: super;
   cursor: pointer;
   line-height: 1.25;
+  scroll-margin-top: 96px;
 }
 
 .fn-ref:hover { background: var(--primary); color: #fff; }
+
+.fn-ref:target,
+.cite-ref:target {
+  background: var(--warning);
+  color: #ffffff;
+  box-shadow: 0 0 0 4px var(--warning-soft);
+  transition: box-shadow 0.3s ease;
+}
+
+.fn-back {
+  display: inline-block;
+  margin-left: 0.45rem;
+  font-size: 0.76rem;
+  color: var(--primary);
+  text-decoration: none;
+  padding: 0.05rem 0.4rem;
+  border-radius: 4px;
+  background: var(--primary-soft);
+  white-space: nowrap;
+}
+
+.fn-back:hover {
+  background: var(--primary);
+  color: #ffffff;
+}
 
 .fn-inline {
   display: block;
@@ -767,6 +793,12 @@ body {
   padding: 0.05em 0.35em;
   border-radius: 4px;
   margin: 0 0.1em;
+  scroll-margin-top: 96px;
+}
+
+.endnotes-section li {
+  margin-bottom: 0.55rem;
+  scroll-margin-top: 86px;
 }
 
 .endnotes-section {
