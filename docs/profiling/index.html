@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>如何对 TPU 程序做性能剖析 · 如何扩展你的模型</title>
+  <meta name="description" content="用 XProf 与 Trace 工具定位算力与通信瓶颈" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['$', '$'], ['\\(', '\\)']],
+        displayMath: [['$$', '$$'], ['\\[', '\\]']],
+        processEscapes: true,
+        tags: 'ams'
+      },
+      options: {
+        skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+      }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">如何扩展你的模型<span>Scaling Book 中文交互精读版</span></a>
+    </div>
+    <div class="header-right">
+      <a class="icon-btn" href="https://jax-ml.github.io/scaling-book/profiling/" target="_blank" rel="noopener">英文原文 ↗</a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航">
+      <div class="sidebar-group-title">概览与基础</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link" href="../roofline/"><span class="nav-part">P1</span><span>屋顶线 Roofline</span></a>
+<a class="nav-link" href="../tpus/"><span class="nav-part">P2</span><span>理解 TPU 架构</span></a>
+<a class="nav-link" href="../sharding/"><span class="nav-part">P3</span><span>分片矩阵乘法</span></a>
+<div class="sidebar-group-title">训练与扩展</div>
+<a class="nav-link" href="../transformers/"><span class="nav-part">P4</span><span>Transformer 数学</span></a>
+<a class="nav-link" href="../training/"><span class="nav-part">P5</span><span>训练并行化策略</span></a>
+<a class="nav-link" href="../applied-training/"><span class="nav-part">P6</span><span>实战：训练 LLaMA 3</span></a>
+<div class="sidebar-group-title">推理与实战</div>
+<a class="nav-link" href="../inference/"><span class="nav-part">P7</span><span>Transformer 推理</span></a>
+<a class="nav-link" href="../applied-inference/"><span class="nav-part">P8</span><span>实战：部署 LLaMA 3</span></a>
+<div class="sidebar-group-title">工程与延伸</div>
+<a class="nav-link active" href="../profiling/"><span class="nav-part">P9</span><span>性能剖析 Profiling</span></a>
+<a class="nav-link" href="../jax-stuff/"><span class="nav-part">P10</span><span>用 JAX 编程 TPU</span></a>
+<a class="nav-link" href="../conclusion/"><span class="nav-part">P11</span><span>总结与延伸阅读</span></a>
+<a class="nav-link" href="../gpus/"><span class="nav-part">P12</span><span>理解 GPU 架构</span></a>
+    </aside>
+
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 9 · How To Scale Your Model</div>
+        <h1 class="chapter-title">如何对 TPU 程序做性能剖析</h1>
+        <p class="chapter-subtitle">用 XProf 与 Trace 工具定位算力与通信瓶颈</p>
+        <div class="chapter-meta">
+          <span>原著：Google DeepMind（Austin et al., 2025）</span>
+          <span>·</span>
+          <a href="https://jax-ml.github.io/scaling-book/profiling/" target="_blank" rel="noopener">对照英文原版 ↗</a>
+        </div>
+      </header>
+
+      <article class="prose">
+        <blockquote>
+<p><strong>本章导读</strong>：前面八章从理论层面建立了屋顶线模型与并行计算核算方法，本章则带你走进真实的 TPU 性能调优现场。你将了解从高层 JAX 代码经由 StableHLO、HLO 到 LLO 与机器码的完整编译链路，掌握如何使用 <strong>JAX/TensorBoard Profiler（XProf）</strong> 的 <strong>Trace Viewer</strong>、<strong>Graph Viewer</strong> 与 <strong>Memory Profile</strong> 三大视图，学会读懂 HLO 算子语法与内存分块布局（Tiling）标记，并通过真实 Transformer 剖面案例将实测耗时与屋顶线理论值逐一核对。</p>
+</blockquote>
+<h2 id="从宏观视角看-tpu-软件栈">从宏观视角看 TPU 软件栈</h2>
+<p>Google 为 TPU 编程提供了一整套不同层级的 API，涵盖从高层的 JAX 代码到底层的 Pallas 或 HLO。绝大多数开发者只需编写 JAX 代码——它允许你用类似 NumPy 的抽象线性代数风格编写程序，并自动编译以高效运行在 TPU 上。</p>
+<p>下面是一个简单的例子：一段将两个矩阵相乘的 JAX 程序：</p>
+<pre><code class="hljs language-py"><span class="hljs-keyword">import</span> jax
+<span class="hljs-keyword">import</span> jax.numpy <span class="hljs-keyword">as</span> jnp
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">multiply</span>(<span class="hljs-params">x, y</span>):
+  <span class="hljs-keyword">return</span> jnp.einsum(<span class="hljs-string">&#x27;bf,fd-&gt;db&#x27;</span>, x, y)
+
+y = jax.jit(multiply)(jnp.ones((<span class="hljs-number">128</span>, <span class="hljs-number">256</span>)), jnp.ones((<span class="hljs-number">256</span>, <span class="hljs-number">16</span>), dtype=jnp.bfloat16))
+</code></pre>
+<p>通过调用 <code>jax.jit</code>，我们指示 JAX 追踪（trace）该函数并生成一种更底层的中间表示（Intermediate Representation，IR），称为 <a href="https://openxla.org/stablehlo">StableHLO</a>——一种面向机器学习计算的平台无关 IR；随后 XLA 编译器会将其进一步降级（lower）为 HLO（High-Level Optimizer IR）。编译器会运行大量优化 Pass，以决定算子融合（fusion）、内存布局（layout）及其他关键细节，最终得到我们在 JAX 性能剖析报告（profile）中看到的 HLO。这份 HLO 以类似 LLVM 的计算图形式表示了 JAX 代码中所有的核心线性代数运算（矩阵乘法、逐点运算、卷积等）。例如，上面这段程序对应的精简版 HLO 如下所示<button type="button" class="fn-ref" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 要获取这段 HLO，你可以运行 <code>jax.jit(f).lower(*args, **kwargs).compile().as_text()</code>。</span>：</p>
+<pre><code class="hljs language-c">ENTRY %main.<span class="hljs-number">5</span> (Arg_0.<span class="hljs-number">1</span>: f32[<span class="hljs-number">128</span>,<span class="hljs-number">256</span>], Arg_1.<span class="hljs-number">2</span>: bf16[<span class="hljs-number">256</span>,<span class="hljs-number">16</span>]) -&gt; f32[<span class="hljs-number">16</span>,<span class="hljs-number">128</span>] {
+  %Arg_1.<span class="hljs-number">2</span> = bf16[<span class="hljs-number">256</span>,<span class="hljs-number">16</span>]{<span class="hljs-number">1</span>,<span class="hljs-number">0</span>} parameter(<span class="hljs-number">1</span>), metadata={op_name=<span class="hljs-string">&quot;y&quot;</span>}
+  %convert.<span class="hljs-number">3</span> = f32[<span class="hljs-number">256</span>,<span class="hljs-number">16</span>]{<span class="hljs-number">1</span>,<span class="hljs-number">0</span>} convert(bf16[<span class="hljs-number">256</span>,<span class="hljs-number">16</span>]{<span class="hljs-number">1</span>,<span class="hljs-number">0</span>} %Arg_1.<span class="hljs-number">2</span>),
+  %Arg_0.<span class="hljs-number">1</span> = f32[<span class="hljs-number">128</span>,<span class="hljs-number">256</span>]{<span class="hljs-number">1</span>,<span class="hljs-number">0</span>} parameter(<span class="hljs-number">0</span>), metadata={op_name=<span class="hljs-string">&quot;x&quot;</span>}
+  ROOT %dot.<span class="hljs-number">4</span> = f32[<span class="hljs-number">16</span>,<span class="hljs-number">128</span>]{<span class="hljs-number">1</span>,<span class="hljs-number">0</span>} dot(f32[<span class="hljs-number">256</span>,<span class="hljs-number">16</span>]{<span class="hljs-number">1</span>,<span class="hljs-number">0</span>} %convert.<span class="hljs-number">3</span>, f32[<span class="hljs-number">128</span>,<span class="hljs-number">256</span>]{<span class="hljs-number">1</span>,<span class="hljs-number">0</span>} %Arg_0.<span class="hljs-number">1</span>), lhs_contracting_dims={<span class="hljs-number">0</span>}, rhs_contracting_dims={<span class="hljs-number">1</span>},
+}
+</code></pre>
+<p>我们稍后会详细解释 HLO 的语法，不过现在只需注意到它其实与上面的 JAX 代码对应得相当直观。例如：</p>
+<pre><code class="hljs language-c">ROOT %dot.<span class="hljs-number">4</span> = f32[<span class="hljs-number">16</span>,<span class="hljs-number">128</span>]{<span class="hljs-number">1</span>,<span class="hljs-number">0</span>} dot(f32[<span class="hljs-number">256</span>,<span class="hljs-number">16</span>]{<span class="hljs-number">1</span>,<span class="hljs-number">0</span>} %convert.<span class="hljs-number">3</span>, f32[<span class="hljs-number">128</span>,<span class="hljs-number">256</span>]{<span class="hljs-number">1</span>,<span class="hljs-number">0</span>} %Arg_0.<span class="hljs-number">1</span>), lhs_contracting_dims={<span class="hljs-number">0</span>}, rhs_contracting_dims={<span class="hljs-number">1</span>}
+</code></pre>
+<p>正是上述真正的矩阵乘法，它将两个 f32 矩阵分别沿着第 0 维和第 1 维进行收缩相乘。</p>
+<p><strong>为了把这份 HLO 转换为可以在 TPU 上执行的代码，XLA 编译器会先将其降级为 LLO</strong>（Low-Level Optimizer，底层优化器）IR。LLO 直接对 TPU 硬件编程，负责调度不同内存层级之间的数据拷贝、将数组推入脉动阵列（systolic array）等操作。LLO 代码包含一系列底层原语，用于把缓冲区送入脉动阵列、拉回计算结果，以及调度在 TPU 不同内存区域之间通信的 DMA（直接内存访问）。完成向 LLO 的降级后，编译器再将其编译为机器码，加载进 TPU 的指令内存（IMEM）并执行。</p>
+<p>当程序运行速度低于预期时，我们主要还是在 JAX 层级进行优化以提升性能。但要做到这一点，我们往往需要理解 HLO 的部分语义，以及代码在 TPU 上究竟是如何运行的。而当底层出现问题、高层手段无能为力时，我们还可以祭出另一道“逃生舱门”——用 <a href="https://jax.readthedocs.io/en/latest/pallas/tpu/details.html">Pallas</a> 编写自定义核函数（kernel）。为了查看程序的 HLO 及其运行时统计信息，我们需要借助 JAX Profiler。</p>
+<h2 id="jax-profiler多用途-tpu-性能剖析工具">JAX Profiler：多用途 TPU 性能剖析工具</h2>
+<p>JAX 内置了一款多用途的 TPU 性能剖析工具（Profiler），集成了多种实用视图，帮助你洞察程序在 TPU 上运行时的真实细节。你可以利用 <code>jax.profiler</code> 模块在程序运行时抓取追踪日志（trace），记录从每个子组件的耗时、各段程序的 HLO，到显存占用等在内的全方位信息。例如，下面这段代码会将追踪结果导出到 <code>/tmp/tensorboard</code> 目录下的文件中，随后即可在 TensorBoard 中打开查看（<a href="https://docs.jax.dev/en/latest/profiling.html#tensorboard-profiling">这里</a>有一份手把手的分步指南）。</p>
+<pre><code class="hljs language-py"><span class="hljs-keyword">import</span> jax
+<span class="hljs-keyword">with</span> jax.profiler.trace(<span class="hljs-string">&quot;/tmp/tensorboard&quot;</span>):
+  key = jax.random.key(<span class="hljs-number">0</span>)
+  x = jax.random.normal(key, (<span class="hljs-number">1024</span>, <span class="hljs-number">1024</span>))
+  y = x @ x
+  y.block_until_ready()
+
+<span class="hljs-comment"># 现在你可以在 Google Colab 中用以下命令加载 TensorBoard：</span>
+<span class="hljs-comment">#</span>
+<span class="hljs-comment"># !pip install -U xprof</span>
+<span class="hljs-comment"># !pip install -U protobuf</span>
+<span class="hljs-comment"># %load_ext tensorboard</span>
+<span class="hljs-comment"># %tensorboard --logdir=/tmp/tensorboard</span>
+<span class="hljs-comment">#</span>
+<span class="hljs-comment"># 或者在外部终端中运行：</span>
+<span class="hljs-comment">#</span>
+<span class="hljs-comment"># &gt; tensorboard --logdir=/tmp/tensorboard</span>
+<span class="hljs-comment">#</span>
+</code></pre>
+<p>以下是你在 Profiler 中可以执行的操作总览：</p>
+<figure class="book-figure"><img src="../assets/img/xprof-overview.png" alt="" loading="lazy" /></figure>
+<p>进入 TensorBoard 后，Profiler 提供了几个最核心的标签页，帮助你全面理解程序行为：</p>
+<ol>
+<li><strong>Trace Viewer（时间线视图）</strong>：以详细的时间线展示 TPU 上实际发生的一切操作。</li>
+<li><strong>Graph Viewer（计算图视图）</strong>：展示 HLO 计算图，让你看清程序各部分的数据流向以及张量是如何分片（sharded）的。</li>
+<li><strong>Memory Profile 与 Memory Viewer（内存剖析与内存视图）</strong>：直观展示你的程序消耗了多少显存。</li>
+</ol>
+<p>虽然完整分享性能剖析文件略显不便，但<a href="https://ui.perfetto.dev/#!/?s=fa9f13b487bde622707c1a503f9227c34594760a">这里</a>提供了一个 Perfetto 链接，至少包含了某个简易 Transformer 的 Trace Viewer 部分。如果你想亲自生成完整的 JAX/TensorBoard 追踪日志并动手探索，可以使用<a href="https://colab.research.google.com/drive/1_6krERgtolH7hbUIo7ewAMLlbA4fqEF8?usp=sharing">这个 Colab</a>。</p>
+<h3 id="trace-viewer时间线视图">Trace Viewer（时间线视图）</h3>
+<p><strong>Trace Viewer 很可能是整个 Profiler 中最有用的组件。</strong> 下面的示例展示了一个简易 Transformer 的时间线，并对其中的关键片段做了标注——这些名称均来自我们在代码中添加的标签。</p>
+<figure class="book-figure"><img src="../assets/img/trace-viewer.png" alt="" loading="lazy" /></figure>
+<p>Trace Viewer 按时间顺序展示了每个 TPU 核心上发生的所有操作。这里我们只查看 TPU:0，因为通常所有 TPU 核心执行的指令都是一致的。有几点需要重点留意：</p>
+<ol>
+<li>最上方的一行（XLA Ops）展示了 TPU 上实际执行的算子（名称即 HLO 算子名）。下方其余各行则是基于 <code>jax.named_scope</code>、<code>jax.named_call</code> 以及 Python 调用栈生成的近似追踪层级。</li>
+<li>观察不断重复出现的模块，我们就能分离出单个 Transformer 层。结合源码以及对 Transformer 结构的理解，我们还可以分辨出哪一部分属于注意力（Attention），哪一部分属于多层感知机（MLP）。</li>
+<li>点击任意一个 XLA 算子，就能查看它源自哪一行代码（这对读懂时间线大有帮助），并能看到直达 Graph Viewer 的跳转链接。</li>
+</ol>
+<p class="takeaway"><strong>提示：</strong>你可以在 Trace Viewer 中使用类似“电子游戏”的键位操作进行导航——按 A/D 键左右平移，按 W/S 键放大缩小。这些快捷键会让浏览时间线轻松得多。</p>
+<h3 id="如何读懂一个-xla-算子">如何读懂一个 XLA 算子</h3>
+<p>HLO 其实并不难读，而且读懂它对于理解上方时间线中每一段究竟对应什么操作非常有帮助。下面以一个名为 <code>fusion.3</code> 的算子为例：</p>
+<pre><code class="hljs language-c">%fusion.<span class="hljs-number">3</span> = bf16[<span class="hljs-number">32</span>,<span class="hljs-number">32</span>,<span class="hljs-number">4096</span>]{<span class="hljs-number">2</span>,<span class="hljs-number">1</span>,<span class="hljs-number">0</span>:T(<span class="hljs-number">8</span>,<span class="hljs-number">128</span>)(<span class="hljs-number">2</span>,<span class="hljs-number">1</span>)S(<span class="hljs-number">1</span>)} fusion(bf16[<span class="hljs-number">32</span>,<span class="hljs-number">32</span>,<span class="hljs-number">8192</span>]{<span class="hljs-number">2</span>,<span class="hljs-number">1</span>,<span class="hljs-number">0</span>:T(<span class="hljs-number">8</span>,<span class="hljs-number">128</span>)(<span class="hljs-number">2</span>,<span class="hljs-number">1</span>)S(<span class="hljs-number">1</span>)} %fusion.<span class="hljs-number">32</span>), kind=kCustom, calls=%all-reduce-scatter.<span class="hljs-number">3</span>
+</code></pre>
+<p>让我们把它逐项拆解开来：</p>
+<ul>
+<li><strong>算子名称（Op Name）</strong>：<code>fusion.3</code>
+<ul>
+<li>一个 <code>dot</code> 或 <code>fusion</code> 算子是一组融合运算的集合，其中最多包含 1 次矩阵乘法，以及可能附带的一系列相关逐点 VPU 运算。</li>
+</ul>
+</li>
+<li><strong>形状（Shape）</strong>：<code>bf16[32,32,4096]</code>
+<ul>
+<li>这是该算子的输出形状。可以看到数据类型（dtype）为 <code>bf16</code>（每个元素占 2 字节），张量形状为 <code>[32,32,4096]</code>。</li>
+</ul>
+</li>
+<li><strong>布局（Layout）</strong>：<code>{2,1,0:T(8,128)(2,1)}</code>
+<ul>
+<li><code>{2,1,0:T(8,128)(2,1)}</code> 告诉我们各个坐标轴在内存中的排列顺序（列主序、行主序等）以及数组填充（padding）方式。下文会进一步展开。</li>
+</ul>
+</li>
+<li><strong>内存位置（Memory location）</strong>：<code>S(1)</code>
+<ul>
+<li><code>S(1)</code> 表示该数组驻留在 VMEM 中；<code>S(0)</code>（有时会省略不写）代表 HBM；<code>S(2)</code> 和 <code>S(3)</code> 则代表其他内存空间。</li>
+</ul>
+</li>
+<li><strong>输入参数（Arguments）</strong>：<code>bf16[32,32,8192]{2,1,0:T(8,128)(2,1)S(1)} %fusion.32</code>
+<ul>
+<li>该算子有一个输入，即名为 <code>fusion.32</code>、具有特定形状的 bf16 数组。这指明了是哪个上游计算的输出送入了当前算子。</li>
+</ul>
+</li>
+</ul>
+<p>让我们再稍微深入理解一下这套记号。先看一个简单的例子：</p>
+<p><code>f32[3,5]{1,0:T(2,2)}</code></p>
+<p>同样，这表示该算子返回一个形状为 <code>[3, 5]</code> 的 float32 数组，并采用特定的分块布局（tiling）<code>{1,0:T(2,2)}</code>。虽然大多数时候我们不必<em>过度</em>纠结分块布局，但简而言之，tiling 描述了一个 $N$ 维数组在物理内存中是如何按线性顺序排布的。下面这张图展示了该数组在内存中的排布方式：</p>
+<figure class="book-figure"><img src="../assets/img/tiling.png" alt="" loading="lazy" /></figure>
+<p>在 <code>{1,0:T(2,2)}</code> 中，<code>1,0</code> 这部分指明了数组各维度在物理内存中的排列顺序，按从最次要维（most minor，内存中相邻连续）到最主要维（most major）排列。你可以从右向左读取这段数字，并依次对应到 <code>f32[3,5]</code> 中的维度，从而确定数组的物理布局。在这个例子中，物理布局是 <code>[3,5]</code>，与逻辑形状完全一致。
+紧随其后的 <code>T(2,2)</code> 表示数组以 <code>(2, 2)</code> 大小的块（tile）进行分块存储，在每个分块内部按行优先（<strong>行主序，row-major</strong>）再按列排列，即 <code>(0, 0)</code> 之后依次是 <code>(0, 1)</code>、<code>(1, 0)</code> 和 <code>(1, 1)</code>。由于采用了 <code>T(2, 2)</code> 分块，数组会被填充（pad）到 <code>[4, 6]</code>，导致显存占用膨胀了约 1.6 倍。再看前面那个大型 bf16 数组 <code>bf16[32,32,8192]{2,1,0:T(8,128)(2,1)S(1)}</code>，其中 <code>T(8,128)(2,1)</code> 表示它采用了两级分块：外层是 <code>(8, 128)</code> 的分块，而在该分块单元内部还有一层 <code>(2, 1)</code> 的细粒度分块（专门用于 bf16，以保证每次内存加载始终是 4 字节的整数倍）。举个例子，下图展示了 <code>bf16[4,8]{1,0:T(2,4)(2,1)}</code> 的布局（不同颜色块表示 <code>(2,4)</code> 分块，红色方框表示 <code>(2,1)</code> 分块）：</p>
+<figure class="book-figure img-small"><img src="../assets/img/tiling2.png" alt="" loading="lazy" /></figure>
+<p>分块布局（Tiling）会影响张量块加载到 VMEM 的效率，有时 XLA 会在程序内部插入拷贝操作来对张量进行“重新分块（retile）”或“重排布局（re-layout）”，这偶尔会带来不可忽视的开销。<button type="button" class="fn-ref" data-fn="2" aria-label="注释 2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> JAX 提供了一项<a href="https://docs.jax.dev/en/latest/notebooks/layout.html">实验性功能</a>来规避这一问题：允许 XLA 为程序输入自行推导出“首选”布局。当你使用 <code>jax.jit</code> 即时编译程序时，通常会传入“占位（mock）”输入来告知 JAX 期望的形状与数据类型，而这些输入往往携带着并非最优的分块布局信息。相反，你可以将输入布局指定为 <code>AUTO</code>，<code>jax.jit</code> 便会返回编译后程序偏好的布局，随后你只需显式按该布局加载张量，即可避免程序内部触发额外的拷贝。</span></p>
+<h3 id="graph-viewer计算图视图">Graph Viewer（计算图视图）</h3>
+<p>尽管上面提到的某些融合算子（fusion）乍看之下颇为复杂，但 XLA Graph Viewer 能让它们清晰得多。例如，下面是一个相当复杂的融合算子在计算图视图中的样子：</p>
+<figure class="book-figure"><img src="../assets/img/graph-viewer.png" alt="" loading="lazy" /></figure>
+<p>多花时间端详各种 HLO 计算图，并试着将 HLO 算子一一映射回你正在剖析的源码，会让你获益匪浅。将鼠标悬停在图中的方框上时，你通常还能直接看到该函数是在哪一行代码中定义的。</p>
+<h3 id="分析一个近似真实的性能剖析示例">分析一个（近似）真实的性能剖析示例</h3>
+<p><a href="https://colab.research.google.com/drive/1_6krERgtolH7hbUIo7ewAMLlbA4fqEF8?usp=sharing">这个 Colab</a> 包含了一个模拟 Transformer 的性能剖析示例。如果你时间紧迫，也可以直接打开<a href="https://ui.perfetto.dev/#!/?s=fa9f13b487bde622707c1a503f9227c34594760a">这个 Perfetto 链接</a>，至少可以先看看其中的 Trace Viewer。我在这里比平时多花了不少功夫，用 <code>jax.named_scope</code> 对追踪日志做了细致标注，方便你辨认每一块都在干什么。</p>
+<figure class="book-figure"><img src="../assets/img/transformer-xprof.png" alt="" loading="lazy" /></figure>
+<p>仔细观察这份性能剖析图，试着真正弄明白每个部分都在执行什么任务。我们先从前馈网络（FFW）模块入手，逐步拆解：</p>
+<figure class="book-figure"><img src="../assets/img/transformer-ffw.png" alt="" loading="lazy" /></figure>
+<p>这里我们放大查看了 FFW 模块。你会发现升维投影（up-projection）算子是一个融合矩阵乘法（fusion/matmul），其输入为 <code>bf16[8, 1024, 8192]</code> 和 <code>bf16[8192, 16384]</code>，输出为 <code>bf16[8, 1024, 16384]</code>。我知道（因为这段代码是我写的）这其实是一个采用 4 路数据并行（DP）、2 路模型并行（MP）的分片矩阵乘法的单芯片局部视角，因此全局实际上正在执行：</p>
+<p><strong>X：</strong> <code>bf16[32, 1024, 8192]</code> * <strong>W<sub>in</sub></strong>：<code>bf16[8192, 32768]</code> -&gt; <strong>Tmp</strong>：<code>bf16[32, 1024, 32768]</code></p>
+<p><strong>我们预期这项操作应该耗时多久？</strong> 首先，每个数据并行分片上的批次大小（batch size，按 token 计）为 <code>8 * 1024 = 8192</code>，因此它应该稳稳处于计算受限（compute-bound）区间。这是在 8 颗 TPU v2 核心上运行的，因此我们预估其耗时约为 <code>2 * 32 * 1024 * 8192 * 32768 / (23e12 * 8) = 95.6ms</code>，而实际耗时几乎分毫不差（96ms）。这非常棒！说明我们获得了极高的 FLOPs 利用率！</p>
+<p>请注意，Google Colab 已不再免费提供 TPU v2-8 切片（slice）。如果你想获取一个真实的 8 核切片跟着实操，可以使用目前仍免费提供该资源的 <a href="https://www.kaggle.com/">Kaggle</a>，或者在 GCP 上按需申请一个 8 核切片。<button type="button" class="fn-ref" data-fn="3" aria-label="注释 3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> 如果你只想在玩具问题上折腾一下分片（sharding），也可以在 CPU 上模拟 8 个设备：运行 <code>import jax; jax.config.update(&quot;jax_num_cpu_devices&quot;, 8)</code>（要求 jax &gt;= 0.4.27 左右），然后执行 <code>print(jax.devices())</code>。但这种方法仅适用于玩具级问题，无法反映真实硬件性能。</span></p>
+<p><strong>那通信部分呢？</strong> 你会注意到在第二个矩阵乘法末尾藏着一个小小的 fusion 算子。点开它，你会看到：</p>
+<pre><code class="hljs language-c">%fusion.<span class="hljs-number">1</span> = bf16[<span class="hljs-number">8</span>,<span class="hljs-number">1024</span>,<span class="hljs-number">4096</span>]{<span class="hljs-number">2</span>,<span class="hljs-number">1</span>,<span class="hljs-number">0</span>:T(<span class="hljs-number">8</span>,<span class="hljs-number">128</span>)(<span class="hljs-number">2</span>,<span class="hljs-number">1</span>)} fusion(bf16[<span class="hljs-number">8</span>,<span class="hljs-number">1024</span>,<span class="hljs-number">8192</span>]{<span class="hljs-number">2</span>,<span class="hljs-number">1</span>,<span class="hljs-number">0</span>:T(<span class="hljs-number">8</span>,<span class="hljs-number">128</span>)(<span class="hljs-number">2</span>,<span class="hljs-number">1</span>)} %fusion.<span class="hljs-number">31</span>), kind=kCustom, calls=%all-reduce-scatter.<span class="hljs-number">1</span>
+</code></pre>
+<p>这本质上就是一个小型的 ReduceScatter 操作（下图是它在 Graph Viewer 中的样子）：</p>
+<figure class="book-figure"><img src="../assets/img/reduce-scatter-xprof.png" alt="" loading="lazy" /></figure>
+<p>我们预期这个通信操作应该耗时多久？我们在一个 TPU v2 4x2 拓扑上执行 ReduceScatter，按理只需要在双向带宽为 <code>1.2e11</code> bytes/s 的链路上跳 1 跳（one hop）。该数组全局大小为 <code>2*32*1024*8192</code> 字节，由于批次轴做了 4 路分片，每个分片的大小为 <code>2*8*1024*8192=128MB</code>。因此耗时应大约为 1.1ms。<strong>实际耗时是多少？</strong> 性能剖析报告显示为 1.13ms。这说明我们的通信性能已经极其逼近硬件屋顶线了！</p>
+<p><strong>再来看看注意力（Attention）模块！</strong> 下面是注意力组件的性能剖析视图：</p>
+<figure class="book-figure"><img src="../assets/img/attn-xprof.png" alt="" loading="lazy" /></figure>
+<p>这里我点击了 Q 投影算子，它使用了一个形状为 [d<sub>model</sub> = 8192, n<sub>heads</sub> = 32, d<sub>qkv</sub> = 256] 的权重矩阵 $$W_Q$$。我们沿注意力头维度采用了 Megatron 分片策略。不妨试着用同样的方法，自己算一算这些算子理论上应该耗时多久。</p>
+<h3 id="memory-profile内存剖析">Memory Profile（内存剖析）</h3>
+<p>Memory Profile 让你可以一目了然地查看程序显存占用随时间的变化曲线，这对于排查显存溢出（OOM）问题极其有用。在下图中可以看到，大约有 7.5GB 显存分配给了模型参数，同时还有约 8.5GB 的空闲显存。因此我们完全可以在显存里塞下更多内容。</p>
+<figure class="book-figure"><img src="../assets/img/memory-viewer.png" alt="" loading="lazy" /></figure>
+<h2 id="实战练习">实战练习</h2>
+<p><strong>问题 1</strong>：查看<a href="https://colab.research.google.com/drive/1LfLO3OTr-_MWFPxUN36KJ3cqH0BcAoli?usp=sharing">这份</a> Colab 及对应的性能剖析图，找出其中看上去可疑的地方，并弄清楚究竟发生了什么。你能准确说出正在执行什么计算、每个算子各自在做什么吗？涉及的各个矩阵真实形状是多少，又是如何分片的？<em>试着先不要看代码，仅凭剖析图来分析。</em></p>
+<figure class="book-figure"><img src="../assets/img/all-reduce-profile.png" alt="" loading="lazy" /></figure>
+<details class="problem-details"><summary>点击查看解答</summary><div class="details-body"><p>这里执行的是连续两次矩阵乘法，具体而言就是下面这段代码：</p>
+<pre><code class="hljs language-py"><span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul</span>(<span class="hljs-params">w1, w2, x</span>):
+  <span class="hljs-keyword">return</span> jnp.einsum(<span class="hljs-string">&#x27;wf,bf-&gt;bw&#x27;</span>, w2, jnp.einsum(<span class="hljs-string">&#x27;fw,bw-&gt;bf&#x27;</span>, w1, x))
+</code></pre>
+<p>在图中可以看到一次 <code>reduce</code>、两个大型 <code>fusion</code> 以及一次 <code>all-reduce</code>。第一个大型 fusion 算子为：</p>
+<p><code>%fusion.1 = bf16[4096]{0:T(1024)(128)(2,1)} fusion(bf16[4096,8192]{1,0:T(8,128)(2,1)} %param.1, bf16[8192]{0:T(1024)(128)(2,1)} %reduce.6), kind=kLoop, calls=%fused_computation.1</code></p>
+<p>这告诉我们单分片上的局部形状为 <code>bf16[8192] * bf16[4096, 8192] -&gt; bf16[4096]</code>（沿 8192 维收缩）。再观察末尾的 AllReduce，其参数带有 <code>replica_groups={{0,16,32,48,64,80,96,112}, ...}</code>，由此可知这里采用的是 8 路模型并行，因此矩阵的全局真实形状为 <code>bf16[8, 8192] * bf16[32768, 8192] -&gt; bf16[8, 32768]</code>。</p>
+</div></details>
+<p><strong>问题 2：</strong><a href="https://colab.research.google.com/drive/1_6krERgtolH7hbUIo7ewAMLlbA4fqEF8?usp=sharing">前文提到的 Transformer Colab</a> 实现了一个简易的模拟 Transformer。由于 Colab 已不再提供 TPU v2-8 切片，你可以在 <a href="https://www.kaggle.com/">Kaggle</a> 或 GCP 8 核切片上运行该笔记本以跟着实操。按照 Colab 中的说明，测出使用 GSPMD 自动切分的朴素版 Transformer 的基准耗时。每个部分实际耗时多久？理论上应该耗时多久？它实际采用了怎样的分片方案？试着修复其中的分片问题！<em>提示：使用 <code>jax.lax.with_sharding_constraint</code> 来约束编译器的分片行为。加上这一修复后，你能达到的最高 MFU 是多少？</em></p>
+<p>作为参考，初始版本大约为 184ms / 层，而优化后的剖析结果可以降到 67ms / 层。完成优化后，试着只盯着性能剖析图，看看你能否纯粹从剖析图中回答以下问题：</p>
+<ul>
+<li>这里采用了什么分片策略？</li>
+<li>批次大小（batch size）、$$d_\text{model}$$ 和 $$d_\text{ff}$$ 分别是多少？</li>
+<li>注意力模块与 MLP 模块各自占据了多大比例的耗时？</li>
+<li>在硬件屋顶线极限下，每个算子理应占据多大比例的耗时？</li>
+</ul>
+<p><strong>注：</strong> 自这道练习题编写以来，XLA 编译器本身已经有了明显进步。如今初始版本大约就在 90ms / 层左右，而优化后的剖析结果只比它快大约 10ms / 层（约 80ms / 层）。即便如此，依然非常值得亲自动手试一试，看看你能否优化出更好的结果。</p>
+<h3 class="next-section">第 9 部分到此结束。想深入探索 JAX 并行编程，请点击前往第 10 部分：<a href="../jax-stuff">点击这里</a>。</h3>
+
+      </article>
+
+      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1">要获取这段 HLO，你可以运行 <code>jax.jit(f).lower(*args, **kwargs).compile().as_text()</code>。</li><li id="fn-2">JAX 提供了一项<a href="https://docs.jax.dev/en/latest/notebooks/layout.html">实验性功能</a>来规避这一问题：允许 XLA 为程序输入自行推导出“首选”布局。当你使用 <code>jax.jit</code> 即时编译程序时，通常会传入“占位（mock）”输入来告知 JAX 期望的形状与数据类型，而这些输入往往携带着并非最优的分块布局信息。相反，你可以将输入布局指定为 <code>AUTO</code>，<code>jax.jit</code> 便会返回编译后程序偏好的布局，随后你只需显式按该布局加载张量，即可避免程序内部触发额外的拷贝。</li><li id="fn-3">如果你只想在玩具问题上折腾一下分片（sharding），也可以在 CPU 上模拟 8 个设备：运行 <code>import jax; jax.config.update(&quot;jax_num_cpu_devices&quot;, 8)</code>（要求 jax &gt;= 0.4.27 左右），然后执行 <code>print(jax.devices())</code>。但这种方法仅适用于玩具级问题，无法反映真实硬件性能。</li></ol></section>
+      
+      
+    <nav class="chapter-pager" aria-label="章节导航">
+      <a class="pager-card prev" href="../applied-inference/"><span class="pager-dir">← 上一章 (Part 8)</span><span class="pager-title">实战：部署 LLaMA 3</span></a>
+      <a class="pager-card next" href="../jax-stuff/"><span class="pager-dir">下一章 (Part 10) →</span><span class="pager-title">用 JAX 编程 TPU</span></a>
+    </nav>
+  
+    </main>
+
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#从宏观视角看-tpu-软件栈">从宏观视角看 TPU 软件栈</a></li><li class="toc-h2"><a href="#jax-profiler多用途-tpu-性能剖析工具">JAX Profiler：多用途 TPU 性能剖析工具</a></li><li class="toc-h3"><a href="#trace-viewer时间线视图">Trace Viewer（时间线视图）</a></li><li class="toc-h3"><a href="#如何读懂一个-xla-算子">如何读懂一个 XLA 算子</a></li><li class="toc-h3"><a href="#graph-viewer计算图视图">Graph Viewer（计算图视图）</a></li><li class="toc-h3"><a href="#分析一个近似真实的性能剖析示例">分析一个（近似）真实的性能剖析示例</a></li><li class="toc-h3"><a href="#memory-profile内存剖析">Memory Profile（内存剖析）</a></li><li class="toc-h2"><a href="#实战练习">实战练习</a></li></ul></aside>
+  </div>
+
+  <div class="lightbox" id="imgLightbox" hidden>
+    <img id="lightboxImg" src="" alt="" />
+  </div>
+
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

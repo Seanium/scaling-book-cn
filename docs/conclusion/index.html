@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>总结与延伸阅读（Conclusions） · 如何扩展你的模型</title>
+  <meta name="description" content="全书核心心法回顾与精选进阶论文书单" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['$', '$'], ['\\(', '\\)']],
+        displayMath: [['$$', '$$'], ['\\[', '\\]']],
+        processEscapes: true,
+        tags: 'ams'
+      },
+      options: {
+        skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+      }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">如何扩展你的模型<span>Scaling Book 中文交互精读版</span></a>
+    </div>
+    <div class="header-right">
+      <a class="icon-btn" href="https://jax-ml.github.io/scaling-book/conclusion/" target="_blank" rel="noopener">英文原文 ↗</a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航">
+      <div class="sidebar-group-title">概览与基础</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link" href="../roofline/"><span class="nav-part">P1</span><span>屋顶线 Roofline</span></a>
+<a class="nav-link" href="../tpus/"><span class="nav-part">P2</span><span>理解 TPU 架构</span></a>
+<a class="nav-link" href="../sharding/"><span class="nav-part">P3</span><span>分片矩阵乘法</span></a>
+<div class="sidebar-group-title">训练与扩展</div>
+<a class="nav-link" href="../transformers/"><span class="nav-part">P4</span><span>Transformer 数学</span></a>
+<a class="nav-link" href="../training/"><span class="nav-part">P5</span><span>训练并行化策略</span></a>
+<a class="nav-link" href="../applied-training/"><span class="nav-part">P6</span><span>实战：训练 LLaMA 3</span></a>
+<div class="sidebar-group-title">推理与实战</div>
+<a class="nav-link" href="../inference/"><span class="nav-part">P7</span><span>Transformer 推理</span></a>
+<a class="nav-link" href="../applied-inference/"><span class="nav-part">P8</span><span>实战：部署 LLaMA 3</span></a>
+<div class="sidebar-group-title">工程与延伸</div>
+<a class="nav-link" href="../profiling/"><span class="nav-part">P9</span><span>性能剖析 Profiling</span></a>
+<a class="nav-link" href="../jax-stuff/"><span class="nav-part">P10</span><span>用 JAX 编程 TPU</span></a>
+<a class="nav-link active" href="../conclusion/"><span class="nav-part">P11</span><span>总结与延伸阅读</span></a>
+<a class="nav-link" href="../gpus/"><span class="nav-part">P12</span><span>理解 GPU 架构</span></a>
+    </aside>
+
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 11 · How To Scale Your Model</div>
+        <h1 class="chapter-title">总结与延伸阅读（Conclusions）</h1>
+        <p class="chapter-subtitle">全书核心心法回顾与精选进阶论文书单</p>
+        <div class="chapter-meta">
+          <span>原著：Google DeepMind（Austin et al., 2025）</span>
+          <span>·</span>
+          <a href="https://jax-ml.github.io/scaling-book/conclusion/" target="_blank" rel="noopener">对照英文原版 ↗</a>
+        </div>
+      </header>
+
+      <article class="prose">
+        <blockquote>
+<p><strong>本章导读</strong>：恭喜你走完全书从屋顶线（Roofline）分析、TPU 架构、分片矩阵乘法、分布式训练与推理，一直到性能剖析与 JAX 实战的完整旅程！本章汇集了 Google DeepMind 作者团队对各位贡献者的致谢、一份涵盖 TPU/GPU 体系结构、CUDA/Pallas 内核优化、集合通信与大规模工程实践的高质量延伸阅读清单，以及向原书团队反馈建议的渠道。别忘了在最后继续阅读关于 NVIDIA GPU 的<a href="../gpus">第 12 部分</a>！</p>
+</blockquote>
+<p><strong>感谢你读完全书，也祝贺你一路坚持到了终点！</strong> 在正式收官之前，我们想先致以几句感谢：</p>
+<h2 id="致谢">致谢</h2>
+<p>这份文档凝聚了 Google DeepMind 许多同仁的巨大心血，我们在此向他们致以简短而诚挚的谢意！</p>
+<ul>
+<li>James Bradbury、Reiner Pope、Noam Shazeer 和 Blake Hechtman 最初推导出了本书中的许多核心思想，是最早从系统视角洞察 Transformer 的先驱。</li>
+<li>Sholto Douglas 撰写了这份文档的初稿并正式发起了该项目；本书整体的叙事脉络，归功于他的地方比任何人都多。</li>
+<li>Jacob Austin 主导了将初稿从零散笔记打磨成一部更加完善、系统之作的全部工作。他承担了大量的编辑、排版与发布事务，并协调了其他作者的贡献。</li>
+<li>书中的绝大多数插图与动画由 Anselm Levskaya 和 Charlie Chen 制作完成。</li>
+<li>Charlie Chen 撰写了推理章节，并绘制了许多推理相关的配图。</li>
+<li>Roy Frostig 在出版发布、编辑润色以及一路走来的诸多环节中提供了大力协助。</li>
+</ul>
+<p>我们还要感谢在整个过程中给出关键反馈的众多同仁，特别是 Zak Stone、Nikhil Sethi、Caitlin Stanton、Alek Dimitriev、Sridhar Lakshmanamurthy、Albert Magyar、Diwakar Gupta、Jeff Dean、Corry Wang、Matt Johnson、Peter Hawkins 以及其他许许多多的伙伴。同时感谢 Ruiqi Gao 在 HTML 排版格式方面提供的帮助。</p>
+<p><strong>衷心感谢以上每一位！</strong></p>
+<p class="announce">在离开之前，你或许还会喜欢阅读全新推出的关于 NVIDIA GPU 的<a href="../gpus">第 12 部分</a>！</p>
+<h2 id="further-reading">延伸阅读</h2>
+<p>这一领域还有许多精彩的相关资料，推荐你进一步阅读以下内容：</p>
+<ul>
+<li><a href="https://henryhmko.github.io/posts/tpu/tpu.html"><strong>TPU Deep Dive</strong></a>：一篇与本书一脉相承、深入剖析 TPU 体系结构的精彩文章。</li>
+<li><a href="https://fleetwood.dev/posts/domain-specific-architectures"><strong>Domain specific architectures for AI inference</strong></a>：同样秉承本书精神，对 AI 推理专用硬件架构与模型展开深度解析的文章。</li>
+<li><a href="https://dl.acm.org/doi/pdf/10.1145/3360307"><strong>A Domain-Specific Supercomputer for Training Deep Neural Networks</strong></a>：最早的经典 TPU 论文之一，包含大量本书未曾涵盖的 Google TPU 项目精彩细节。</li>
+<li><a href="https://horace.io/brrr_intro.html"><strong>Making Deep Learning Go Brrrr From First Principles</strong></a>：一篇更侧重于 GPU 和 PyTorch 的教程，从第一性原理讲解大语言模型（LLM）的屋顶线（Roofline）分析与性能工程。</li>
+<li><a href="https://jax.readthedocs.io/en/latest/pallas/tpu/details.html"><strong>Writing TPU Kernels with Pallas</strong></a>：如今，TPU 编程越来越多地涉及使用 Pallas 编写自定义内核（Kernel）。这一系列文档详细介绍了内核的编写方法，以及许多本书未提及的底层 TPU 硬件细节。</li>
+<li><a href="https://siboehm.com/articles/22/CUDA-MMM"><strong>How to Optimize a CUDA Matmul Kernel for cuBLAS-like Performance: a Worklog</strong></a>：虽然面向的是 GPU 和 CUDA，但这仍是一篇极为出色的博客，完整记录了如何一步步优化 CUDA 矩阵乘法（Matmul）内核直至逼近 cuBLAS 性能的过程。它也是深入理解 TPU 与 GPU 差异的绝佳读物。</li>
+<li><a href="https://jax.readthedocs.io/en/latest/notebooks/Distributed_arrays_and_automatic_parallelization.html"><strong>Distributed arrays and automatic parallelization</strong></a>：一份非常清晰的 JAX 并行化 API 指南，非常适合用来动手实践我们在本书中讨论过的各种并行思想。</li>
+<li><a href="https://github.com/rwitten/HighPerfLLMs2024"><strong>Rafi Witten's High Performance LLMs 2024 Class</strong></a>：我们的前同事 Rafi 开设了一门精彩的 TPU 性能工程课程，全部幻灯片都已开源在 GitHub 上，其中不少专题比本书讲得更加深入。</li>
+<li><a href="https://arxiv.org/abs/2211.05102"><strong>\[2211.05102\] Efficiently Scaling Transformer Inference</strong></a>：一篇详尽阐述 Transformer 推理数学原理的经典论文，也是本书许多内容的灵感来源。</li>
+<li><a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook"><strong>Huggingface Ultra-Scale Playbook</strong></a>：堪称本书的“GPU 姊妹篇”，更深入地探讨了 PyTorch 在训练阶段如何实现各类并行技术与显存节省（Memory-Saving）技巧。</li>
+<li><a href="https://kipp.ly/transformer-inference-arithmetic/"><strong>Transformer Inference Arithmetic</strong></a>：一篇与本书核心思路高度契合的博客，配有非常精美的图解，系统梳理了 Transformer 推理的算术开销。</li>
+<li><a href="https://stanford-cs336.github.io/spring2025/index.html#coursework"><strong>Stanford CS336 Slides and Videos</strong></a>：斯坦福大学一门极佳的课程，涵盖了 LLM 训练与推理服务（Serving）的众多细节，并配有非常实用的编程作业——其中 Assignment 1 和 Assignment 2 与本书尤为相关。</li>
+<li><a href="https://github.com/stas00/ml-engineering"><strong>Stas Bekman's ML Engineering Handbook</strong></a>：一本高度务实的机器学习基础设施（ML Infrastructure）工程手册，涵盖了不少本书未涉及的实战主题，例如如何与云服务商谈判、大规模集群管理，以及 GPU 吞吐量的实测数据。</li>
+<li><a href="https://blog.ezyang.com/2026/01/computing-sharding-with-einsum/"><strong>ezyang's blog</strong></a>：一位 PyTorch 核心负责人撰写的博客，涵盖分片（Sharding）与 PyTorch 的方方面面，其中包括<a href="https://blog.ezyang.com/2019/05/pytorch-internals/">PyTorch 内部原理指南（guide to PyTorch internals）</a>以及一篇关于<a href="https://blog.ezyang.com/2026/01/computing-sharding-with-einsum/">分片矩阵乘法的深度解析（writeup of sharded matrix multiplication）</a>，此外还有许多其他干货好文。</li>
+<li><a href="https://www.aleksagordic.com/blog/collective-operations"><strong>The Anatomy of Collective Communication</strong></a>：一篇与本书风格一脉相承的佳作，细致剖析了 GPU 和 TPU 上的集合通信（Collective Communication），在多维（N-D）集合通信与 GPU 集合通信方面比本书讲解得更加透彻。</li>
+</ul>
+<p>这一领域仍有广阔的空间等待更全面、系统的写作来填补，我们希望本书能激发更多优秀作品的诞生！同时，我们也坚信这是一个极具价值的研究与学习方向——在许多情况下，即便手头没有大量硬件加速器，你依然能够深入开展相关的探索与研究。</p>
+<h2 id="反馈与建议">反馈与建议</h2>
+<p>欢迎留下你的评论或问题，帮助我们进一步完善本书。你可以通过邮箱 <code>jacobaustin123 [at] gmail [dot] com</code> 联系通讯作者 Jacob Austin，或者直接<a href="https://github.com/jax-ml/scaling-book">在 GitHub 上</a>提交 Issue、Pull Request 或发起 Discussion 来提出修改建议。</p>
+
+      </article>
+
+      
+      
+      
+    <nav class="chapter-pager" aria-label="章节导航">
+      <a class="pager-card prev" href="../jax-stuff/"><span class="pager-dir">← 上一章 (Part 10)</span><span class="pager-title">用 JAX 编程 TPU</span></a>
+      <a class="pager-card next" href="../gpus/"><span class="pager-dir">下一章 (Part 12) →</span><span class="pager-title">理解 GPU 架构</span></a>
+    </nav>
+  
+    </main>
+
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#致谢">致谢</a></li><li class="toc-h2"><a href="#further-reading">延伸阅读</a></li><li class="toc-h2"><a href="#反馈与建议">反馈与建议</a></li></ul></aside>
+  </div>
+
+  <div class="lightbox" id="imgLightbox" hidden>
+    <img id="lightboxImg" src="" alt="" />
+  </div>
+
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>如何扩展你的模型（How To Scale Your Model） · 如何扩展你的模型</title>
+  <meta name="description" content="从系统视角理解大模型在 TPU 与 GPU 上的扩展科学" />
+  <link rel="stylesheet" href="./assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['$', '$'], ['\\(', '\\)']],
+        displayMath: [['$$', '$$'], ['\\[', '\\]']],
+        processEscapes: true,
+        tags: 'ams'
+      },
+      options: {
+        skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+      }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="./index.html">如何扩展你的模型<span>Scaling Book 中文交互精读版</span></a>
+    </div>
+    <div class="header-right">
+      <a class="icon-btn" href="https://jax-ml.github.io/scaling-book/" target="_blank" rel="noopener">英文原文 ↗</a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航">
+      <div class="sidebar-group-title">概览与基础</div>
+<a class="nav-link active" href="./index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link" href="./roofline/"><span class="nav-part">P1</span><span>屋顶线 Roofline</span></a>
+<a class="nav-link" href="./tpus/"><span class="nav-part">P2</span><span>理解 TPU 架构</span></a>
+<a class="nav-link" href="./sharding/"><span class="nav-part">P3</span><span>分片矩阵乘法</span></a>
+<div class="sidebar-group-title">训练与扩展</div>
+<a class="nav-link" href="./transformers/"><span class="nav-part">P4</span><span>Transformer 数学</span></a>
+<a class="nav-link" href="./training/"><span class="nav-part">P5</span><span>训练并行化策略</span></a>
+<a class="nav-link" href="./applied-training/"><span class="nav-part">P6</span><span>实战：训练 LLaMA 3</span></a>
+<div class="sidebar-group-title">推理与实战</div>
+<a class="nav-link" href="./inference/"><span class="nav-part">P7</span><span>Transformer 推理</span></a>
+<a class="nav-link" href="./applied-inference/"><span class="nav-part">P8</span><span>实战：部署 LLaMA 3</span></a>
+<div class="sidebar-group-title">工程与延伸</div>
+<a class="nav-link" href="./profiling/"><span class="nav-part">P9</span><span>性能剖析 Profiling</span></a>
+<a class="nav-link" href="./jax-stuff/"><span class="nav-part">P10</span><span>用 JAX 编程 TPU</span></a>
+<a class="nav-link" href="./conclusion/"><span class="nav-part">P11</span><span>总结与延伸阅读</span></a>
+<a class="nav-link" href="./gpus/"><span class="nav-part">P12</span><span>理解 GPU 架构</span></a>
+    </aside>
+
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 0 · How To Scale Your Model</div>
+        <h1 class="chapter-title">如何扩展你的模型（How To Scale Your Model）</h1>
+        <p class="chapter-subtitle">从系统视角理解大模型在 TPU 与 GPU 上的扩展科学</p>
+        <div class="chapter-meta">
+          <span>原著：Google DeepMind（Austin et al., 2025）</span>
+          <span>·</span>
+          <a href="https://jax-ml.github.io/scaling-book/" target="_blank" rel="noopener">对照英文原版 ↗</a>
+        </div>
+      </header>
+
+      <article class="prose">
+        <blockquote>
+<p><strong>欢迎阅读中文交互精读版</strong>：本站完整收录 Google DeepMind 开源经典教材 <em>How To Scale Your Model</em> 全 13 篇中文精译内容，并专为深度阅读打造了多项交互辅助功能——你可以通过<strong>左侧章节导航栏</strong>随时跳转各章与本页目录，点击正文中的<strong>行内注释编号</strong>原地展开脚注，动手调节各章内置的<strong>交互式模拟器与计算器</strong>直观理解 Roofline、并行分片与推理权衡，点击<strong>折叠习题解答框</strong>自测推导过程，还可以通过顶部按钮一键切换<strong>深色 / 浅色阅读模式</strong>。</p>
+</blockquote>
+<figure class="book-figure"><img src="./assets/img/dragon.png" alt="" loading="lazy" /></figure>
+<p>深度学习中的许多领域至今仍像某种“黑魔法”，但优化模型的运行性能其实大可不必如此——即便是在超大规模集群上也是如此！从单张加速器到数以万计的芯片，背后都遵循着一套相对简洁的通用原则。掌握这些原则后，你将能够完成许多极具实用价值的工作：</p>
+<ul>
+<li>粗略估算模型各个部分的性能距离理论最优值还有多远。</li>
+<li>针对不同硬件规模，在各类并行化方案（即如何把计算拆分到多台设备上）之间做出有理有据的抉择。</li>
+<li>估算训练和运行大型 Transformer 模型所需的时间与成本。</li>
+<li>设计能够充分利用<a href="https://arxiv.org/abs/2205.14135">特定</a><a href="https://arxiv.org/abs/1911.02150">硬件</a><a href="https://arxiv.org/abs/2007.00072">特性</a>的算法。</li>
+<li>基于对当前算法性能瓶颈的清晰认知，反向指导硬件架构设计。</li>
+</ul>
+<p><strong>前置背景要求：</strong> 我们假设你对大语言模型（LLM）和 Transformer 架构有基本了解，但不要求你事先掌握它们在大规模集群上的运行机制。你应当熟悉 LLM 训练的基础知识，如果对 JAX 有一定初步认识就更理想了。推荐的前置参考资料包括<a href="https://jalammar.github.io/illustrated-transformer/">这篇图解 Transformer 博客</a>以及<a href="https://arxiv.org/abs/1706.03762">原始 Transformer 论文</a>。你也可以查阅<a href="conclusion#further-reading">这份拓展书单</a>，获取更多值得同步或进阶阅读的优质资料。</p>
+<p><strong>目标与反馈：</strong> 读完本书后，你应当能够从容地为指定硬件平台上的某个 Transformer 模型估算出最佳的并行化方案，并大致推算出训练和推理所需的耗时。如果读完后你仍觉得不够明晰，欢迎发邮件或留言告诉我们！我们非常希望听到你的意见，以便把内容打磨得更加通俗透彻。</p>
+<p class="announce">你可能还会喜欢新增的 <a href="gpus">第 12 章</a>，专门深入探讨 NVIDIA GPU！</p>
+<h3 id="为什么你应该关心这些内容">为什么你应该关心这些内容？</h3>
+<p>放在三四年前，绝大多数机器学习研究者大概还不需要了解本书中的任何内容。但在今天，哪怕是“小”模型的运行也已经如此逼近硬件极限，以至于想要开展前沿原创研究，就必须将大规模扩展下的效率纳入考量。<button type="button" class="fn-ref" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 纵观历史，机器学习研究似乎一直遵循着某种系统创新与软件抽象交替推进的“钟摆周期（tick-tock cycle）”。当年 Alex Krizhevsky 为了让卷积神经网络（CNN）跑得够快，不得不手写极其晦涩的 CUDA 代码；但没过几年，Theano 和 TensorFlow 这类框架的出现就让研究者不必再亲自动手了。也许今天的大模型领域也会重演这一幕，几年后本书所讲的一切都将被底层系统完全抽象掉。然而，缩放定律（scaling laws）正不断将模型推向硬件能力的绝对前沿——在可预见的未来，从事顶尖研究几乎注定与“如何把模型高效扩展到大规模硬件拓扑上”密不可分。</span> <strong>如果一项改进在基准测试上带来了 20% 的提升，代价却是屋顶线效率（roofline efficiency）下降 20%，那这项提升便毫无意义。</strong> 许多前景看好的模型架构之所以屡屡折戟，要么是因为它们天生<em>无法</em>在大规模下高效运行，要么是因为没人愿意投入精力去把它们优化到位。</p>
+<p><strong>“模型扩展（model scaling）”的核心目标，是在增加用于训练或推理的芯片数量时，实现吞吐量按比例线性增长。</strong> 这被称为“<em>强扩展（strong scaling）</em>”。虽然增加芯片数量（即“并行化”）通常能缩短计算时间，但同时也会引入额外的芯片间通信开销。一旦通信耗时超过了计算耗时，系统就会陷入“通信受限（communication bound）”状态，从而无法继续实现强扩展。<button type="button" class="fn-ref" data-fn="2" aria-label="注释 2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> 随着计算时间不断缩短，你往往还会遭遇单芯片层面的瓶颈。你手里那块崭新的 TPU 或 GPU 标称算力可能高达每秒 500 万亿次运算，但如果稍不留神，它一旦陷在把参数在显存中来回搬运的泥潭里，实际发挥出的算力可能连十分之一都不到。单芯片计算能力、显存带宽（memory bandwidth）以及总显存容量三者之间的相互作用，正是整个扩展故事的关键所在。</span> 只要我们对硬件有足够深刻的理解、能够提前预判瓶颈会在何处出现，就能通过重新设计或调整模型配置来巧妙规避它们。<button type="button" class="fn-ref" data-fn="3" aria-label="注释 3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> 硬件设计师面对的则是这个问题的逆问题：在尽可能降低成本的前提下，为算法打造刚好足够的算力、带宽与显存。你可以想象这种“软硬件协同设计（co-design）”的压力有多大——你必须提前押注两到三年后第一批芯片真正流片交付时，主流算法会演变成什么模样。TPU 的诞生堪称这场豪赌中的一次辉煌胜利。矩阵乘法是一种极为独特的算法，它在每字节访存上消耗的浮点运算量（FLOPs）远高于几乎所有其他算子（每字节 N 次 FLOPs）；早期 TPU 凭借其脉动阵列（systolic array）架构，在单位成本性能（perf / $）上大幅领先于同期的 GPU。TPU 天生就是为机器学习负载量身定制的，而配备张量核心（Tensor Cores）的 GPU 如今也在迅速演化以抢占这一生态位。但你完全可以设想，假如当年神经网络没能迎来爆发，或者算法发生了某种根本性的范式转变，令灵活性天生不如 GPU 的 TPU 难以胜任，那代价将会何等惨重。</span></p>
+<p><em>本书的宗旨，就是阐明 TPU（以及 GPU）硬件的底层运作机制，以及 Transformer 架构是如何围绕现代硬件特性一步步演化出卓越性能的。我们希望它既能启发致力于设计新架构的研究者，也能助力让当代大语言模型跑得更快的系统工程师。</em></p>
+<h2 id="全书结构概览">全书结构概览</h2>
+<p>本书的整体结构如下：</p>
+<div class="interactive-widget" data-widget="book-roadmap"></div>
+<p><a href="roofline">第 1 章</a> 介绍屋顶线分析（roofline analysis），剖析制约我们扩展能力的三大核心因素（通信、计算与显存）。<a href="tpus">第 2 章</a> 与 <a href="sharding">第 3 章</a> 将深入讲解 TPU 的工作原理——既剖析单颗芯片内部结构，也重点探讨其作为互联系统时芯片间链路（inter-chip links）有限的带宽与延迟。我们将逐一解答如下问题：</p>
+<ul>
+<li>给定尺寸的矩阵乘法理论上应该耗时多久？在什么临界点上，它会受限于算力、显存带宽或通信带宽？</li>
+<li>TPU 是如何通过互联网络组装成训练集群的？系统各个环节分别拥有多少带宽？</li>
+<li>在多颗 TPU 之间执行张量的聚合（gather）、分散（scatter）或重新分布（re-distribute）需要多长时间？</li>
+<li>当两个矩阵以不同方式分布式切分在多台设备上时，如何高效地计算它们的矩阵乘法？</li>
+</ul>
+<figure class="book-figure img-small"><img src="./assets/img/pointwise-product.gif" alt="图：引自 第 2 章 的示意图，展示了 TPU 执行逐元素乘法（elementwise product）的过程。取决于数组规模与各条链路的带宽，我们的计算可能会处于计算受限（compute-bound，充分吃满硬件算力）或访存受限（memo" loading="lazy" /><figcaption><b>图：</b>引自 <a href='tpus'>第 2 章</a> 的示意图，展示了 TPU 执行逐元素乘法（elementwise product）的过程。取决于数组规模与各条链路的带宽，我们的计算可能会处于计算受限（compute-bound，充分吃满硬件算力）或访存受限（memory-bound，被显存加载速度卡住）状态。</figcaption></figure>
+<p>五年前，机器学习领域还是百花齐放的架构格局——卷积网络（ConvNets）、LSTM、MLP、Transformer 各领风骚；而如今，舞台中央几乎只剩下了 Transformer<a class="cite-ref" href="#ref-transformers" title="Attention is all you need">[Vaswani et al., 2017]</a>。我们坚信，彻底吃透 Transformer 架构的每一个部件物超所值：每个矩阵的确切维度、归一化（normalization）发生的位置、各个模块分别包含多少参数量与 FLOPs<button type="button" class="fn-ref" data-fn="4" aria-label="注释 4">[4]</button><span class="fn-inline" id="fn-inline-4" hidden><strong>[注 4]</strong> 浮点运算次数（FLoating point OPs），本质上就是所需的加法与乘法总次数。尽管不少资料习惯把 FLOPs 当作“每秒运算次数”来用，但在本书中，我们统一使用 FLOPs/s 来明确表示运算速率。</span>。<a href="transformers">第 4 章</a> 将细致推演这套“Transformer 数学”，演示如何精确核算训练和推理阶段的参数量与 FLOPs。由此我们可以准确知道模型会占用多少显存、计算和通信各耗费多少时间，以及注意力机制（attention）何时会在开销上超过前馈网络模块（feed-forward blocks）。</p>
+<figure class="book-figure"><img src="./assets/img/transformer-diagram.png" alt="图：标准 Transformer 层的结构示意图，其中每一次矩阵乘法（matmul）都用圆圈内的实心点表示，所有参数（归一化层除外）均以紫色标出。第 4 章 将对这张图进行更细致的拆解。" loading="lazy" /><figcaption><b>图：</b>标准 Transformer 层的结构示意图，其中每一次矩阵乘法（matmul）都用圆圈内的实心点表示，所有参数（归一化层除外）均以紫色标出。<a href='transformers'>第 4 章</a> 将对这张图进行更细致的拆解。</figcaption></figure>
+<p><a href="training">第 5 章：训练</a> 与 <a href="inference">第 7 章：推理</a> 是全书的核心章节。在这两章中，我们将探讨最根本的问题：给定一定规模的模型和一定数量的芯片，该如何并行化我的模型以保持在“强扩展”区间内？这个问题看似简单，答案却出人意料地错综复杂。从宏观上看，将模型切分到多颗芯片上主要有四种核心并行技术——<strong>数据并行（data）</strong>、<strong>张量并行（tensor）</strong>、<strong>流水线并行（pipeline）<strong>以及</strong>专家并行（expert）</strong>，此外还有一系列降低显存占用的关键手段，包括<strong>重计算（rematerialization）</strong>、<strong>优化器/模型分片（即 ZeRO）</strong>、<strong>主机端卸载（host offload）<strong>和</strong>梯度累积（gradient accumulation）</strong>。我们将在这里对它们逐一展开讨论。</p>
+<p>我们希望在读完这些章节后，面对全新的模型架构或部署场景，你能够独立在各种策略之间做出合理权衡。<a href="applied-training">第 6 章</a> 与 <a href="applied-inference">第 8 章</a> 则是两篇实战教程，将前述理论完整应用到热门开源模型 LLaMA 3 上。</p>
+<p>最后，<a href="profiling">第 9 章</a> 和 <a href="jax-stuff">第 10 章</a> 将带你了解如何用 JAX 将上述思想付诸代码实现，以及在性能不如预期时如何进行性能剖析（profile）与调试排错。<a href="gpus">第 12 章</a> 是最新加入的章节，将同样深入剖析 GPU 架构。</p>
+<p>全书各章穿插了许多供你亲自动手推导的练习题。完全不必有压力非得通读所有章节或严格按顺序阅读，也欢迎随时向我们提供反馈。目前本书仍处于持续完善阶段，未来还会继续修订更新。感谢你的阅读！</p>
+<p><em>在此谨向 James Bradbury 和 Blake Hechtman 致谢，本书中的许多核心思想均源自他们的推导与贡献。</em></p>
+<h3 class="next-section">话不多说，现在就进入 <a href="roofline">第 1 章</a>，探索 TPU 的屋顶线分析吧。</h3>
+<h2 id="章节目录">章节目录</h2>
+<p><em>这套系列文章的篇幅或许比必要的更长一些，但希望这不会吓退你。前三章属于基础知识铺垫——如果你对相关内容已经驾轻就熟，完全可以跳过，不过它们引入了后续章节沿用的符号体系。最后几部分或许最具实战价值，因为它们手把手讲解如何应对真实世界中的大模型。</em></p>
+<p><strong>第一部分：基础知识（Preliminaries）</strong></p>
+<ul>
+<li>
+<p><a href="roofline"><strong>第 1 章：屋顶线分析简介</strong></a>。算法性能受制于三大要素：计算、通信与显存。借助它们，我们就能近似估算算法的实际运行速度。</p>
+</li>
+<li>
+<p><a href="tpus"><strong>第 2 章：如何理解 TPU</strong></a>。TPU 的内部机制是怎样的？这些硬件特性又如何决定我们能训练和部署怎样的模型？</p>
+</li>
+<li>
+<p><a href="sharding"><strong>第 3 章：分片矩阵及其乘法运算</strong></a>。本章通过我们最钟爱的核心算子——（分片）矩阵乘法，深入浅出地讲解模型分片与多 TPU 并行化。</p>
+</li>
+</ul>
+<p><strong>第二部分：Transformer 详解（Transformers）</strong></p>
+<ul>
+<li>
+<p><a href="transformers"><strong>第 4 章：你必须掌握的全部 Transformer 数学</strong></a>。Transformer 在前向与反向传播中一共消耗多少 FLOPs？如何核算其参数量？KV 缓存（KV Cache）有多大？本章将带你完整推演一遍。</p>
+</li>
+<li>
+<p><a href="training"><strong>第 5 章：如何并行化训练 Transformer</strong></a>。FSDP、Megatron 分片、流水线并行——给定芯片数量、模型规模与批大小（batch size），如何以最高效率完成训练？</p>
+</li>
+<li>
+<p><a href="applied-training"><strong>第 6 章：实战——在 TPU 上训练 LLaMA 3</strong></a>。我们该如何在 TPU 上训练 LLaMA 3？需要耗时多久？总成本几何？</p>
+</li>
+<li>
+<p><a href="inference"><strong>第 7 章：关于 Transformer 推理的一切</strong></a>。模型训练完成后，还必须将其部署上线提供服务。推理引入了一个全新维度——延迟（latency），并彻底改写了显存占用格局。我们将剖析分离式推理服务（disaggregated serving）的工作原理，以及如何理解与优化 KV 缓存。</p>
+</li>
+<li>
+<p><a href="applied-inference"><strong>第 8 章：实战——在 TPU 上部署 LLaMA 3</strong></a>。在 TPU v5e 上提供 LLaMA 3 推理服务需要多少成本？延迟与吞吐量之间存在怎样的权衡（tradeoff）？</p>
+</li>
+</ul>
+<p><strong>第三部分：工程实战教程（Practical Tutorials）</strong></p>
+<ul>
+<li>
+<p><a href="profiling"><strong>第 9 章：如何对 TPU 代码进行性能剖析</strong></a>。真实世界中的 LLM 从不像纯理论推导那样简单。本章讲解 JAX + XLA 技术栈，并演示如何借助 JAX / TensorBoard Profiler 定位并解决实际性能问题。</p>
+</li>
+<li>
+<p><a href="jax-stuff"><strong>第 10 章：用 JAX 编程 TPU</strong></a>。JAX 提供了一系列神奇的并行计算 API，但前提是你要懂得如何正确驾驭它们。本章包含趣味示例与详尽习题。</p>
+</li>
+</ul>
+<p><strong>第四部分：总结与拓展内容（Conclusions and Bonus Content）</strong></p>
+<ul>
+<li>
+<p><a href="conclusion"><strong>第 11 章：总结与延伸阅读</strong></a>。全书核心心得回顾，以及关于 TPU 与大语言模型的精选进阶书单。</p>
+</li>
+<li>
+<p><a href="gpus"><strong>第 12 章：如何理解 GPU</strong></a>。一篇特别加更的番外篇章，深入剖析 GPU 的工作原理、互联网络架构，以及其屋顶线特征与 TPU 的异同。</p>
+</li>
+</ul>
+
+      </article>
+
+      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1">纵观历史，机器学习研究似乎一直遵循着某种系统创新与软件抽象交替推进的“钟摆周期（tick-tock cycle）”。当年 Alex Krizhevsky 为了让卷积神经网络（CNN）跑得够快，不得不手写极其晦涩的 CUDA 代码；但没过几年，Theano 和 TensorFlow 这类框架的出现就让研究者不必再亲自动手了。也许今天的大模型领域也会重演这一幕，几年后本书所讲的一切都将被底层系统完全抽象掉。然而，缩放定律（scaling laws）正不断将模型推向硬件能力的绝对前沿——在可预见的未来，从事顶尖研究几乎注定与“如何把模型高效扩展到大规模硬件拓扑上”密不可分。</li><li id="fn-2">随着计算时间不断缩短，你往往还会遭遇单芯片层面的瓶颈。你手里那块崭新的 TPU 或 GPU 标称算力可能高达每秒 500 万亿次运算，但如果稍不留神，它一旦陷在把参数在显存中来回搬运的泥潭里，实际发挥出的算力可能连十分之一都不到。单芯片计算能力、显存带宽（memory bandwidth）以及总显存容量三者之间的相互作用，正是整个扩展故事的关键所在。</li><li id="fn-3">硬件设计师面对的则是这个问题的逆问题：在尽可能降低成本的前提下，为算法打造刚好足够的算力、带宽与显存。你可以想象这种“软硬件协同设计（co-design）”的压力有多大——你必须提前押注两到三年后第一批芯片真正流片交付时，主流算法会演变成什么模样。TPU 的诞生堪称这场豪赌中的一次辉煌胜利。矩阵乘法是一种极为独特的算法，它在每字节访存上消耗的浮点运算量（FLOPs）远高于几乎所有其他算子（每字节 N 次 FLOPs）；早期 TPU 凭借其脉动阵列（systolic array）架构，在单位成本性能（perf / $）上大幅领先于同期的 GPU。TPU 天生就是为机器学习负载量身定制的，而配备张量核心（Tensor Cores）的 GPU 如今也在迅速演化以抢占这一生态位。但你完全可以设想，假如当年神经网络没能迎来爆发，或者算法发生了某种根本性的范式转变，令灵活性天生不如 GPU 的 TPU 难以胜任，那代价将会何等惨重。</li><li id="fn-4">浮点运算次数（FLoating point OPs），本质上就是所需的加法与乘法总次数。尽管不少资料习惯把 FLOPs 当作“每秒运算次数”来用，但在本书中，我们统一使用 FLOPs/s 来明确表示运算速率。</li></ol></section>
+      <section class="endnotes-section" id="references"><h2>参考文献（References）</h2><ol><li id="ref-transformers">Vaswani, Ashish and Shazeer, Noam and Parmar, Niki and Uszkoreit, Jakob and Jones, Llion and Gomez, Aidan N and Kaiser, Lukasz and Polosukhin, Illia. (2017). <strong>Attention is all you need</strong>. arXiv [cs.CL]</li></ol></section>
+      
+    <nav class="chapter-pager" aria-label="章节导航">
+      <div></div>
+      <a class="pager-card next" href="./roofline/"><span class="pager-dir">下一章 (Part 1) →</span><span class="pager-title">屋顶线 Roofline</span></a>
+    </nav>
+  
+    </main>
+
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h3"><a href="#为什么你应该关心这些内容">为什么你应该关心这些内容？</a></li><li class="toc-h2"><a href="#全书结构概览">全书结构概览</a></li><li class="toc-h2"><a href="#章节目录">章节目录</a></li></ul></aside>
+  </div>
+
+  <div class="lightbox" id="imgLightbox" hidden>
+    <img id="lightboxImg" src="" alt="" />
+  </div>
+
+  <script src="./assets/app.js"></script>
+  <script src="./assets/widgets.js"></script>
+</body>
+</html>

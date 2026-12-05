@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>实战：在 TPU 上训练 LLaMA 3 · 如何扩展你的模型</title>
+  <meta name="description" content="端到端核算显存、通信与吞吐的真实案例" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['$', '$'], ['\\(', '\\)']],
+        displayMath: [['$$', '$$'], ['\\[', '\\]']],
+        processEscapes: true,
+        tags: 'ams'
+      },
+      options: {
+        skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+      }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">如何扩展你的模型<span>Scaling Book 中文交互精读版</span></a>
+    </div>
+    <div class="header-right">
+      <a class="icon-btn" href="https://jax-ml.github.io/scaling-book/applied-training/" target="_blank" rel="noopener">英文原文 ↗</a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航">
+      <div class="sidebar-group-title">概览与基础</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link" href="../roofline/"><span class="nav-part">P1</span><span>屋顶线 Roofline</span></a>
+<a class="nav-link" href="../tpus/"><span class="nav-part">P2</span><span>理解 TPU 架构</span></a>
+<a class="nav-link" href="../sharding/"><span class="nav-part">P3</span><span>分片矩阵乘法</span></a>
+<div class="sidebar-group-title">训练与扩展</div>
+<a class="nav-link" href="../transformers/"><span class="nav-part">P4</span><span>Transformer 数学</span></a>
+<a class="nav-link" href="../training/"><span class="nav-part">P5</span><span>训练并行化策略</span></a>
+<a class="nav-link active" href="../applied-training/"><span class="nav-part">P6</span><span>实战：训练 LLaMA 3</span></a>
+<div class="sidebar-group-title">推理与实战</div>
+<a class="nav-link" href="../inference/"><span class="nav-part">P7</span><span>Transformer 推理</span></a>
+<a class="nav-link" href="../applied-inference/"><span class="nav-part">P8</span><span>实战：部署 LLaMA 3</span></a>
+<div class="sidebar-group-title">工程与延伸</div>
+<a class="nav-link" href="../profiling/"><span class="nav-part">P9</span><span>性能剖析 Profiling</span></a>
+<a class="nav-link" href="../jax-stuff/"><span class="nav-part">P10</span><span>用 JAX 编程 TPU</span></a>
+<a class="nav-link" href="../conclusion/"><span class="nav-part">P11</span><span>总结与延伸阅读</span></a>
+<a class="nav-link" href="../gpus/"><span class="nav-part">P12</span><span>理解 GPU 架构</span></a>
+    </aside>
+
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 6 · How To Scale Your Model</div>
+        <h1 class="chapter-title">实战：在 TPU 上训练 LLaMA 3</h1>
+        <p class="chapter-subtitle">端到端核算显存、通信与吞吐的真实案例</p>
+        <div class="chapter-meta">
+          <span>原著：Google DeepMind（Austin et al., 2025）</span>
+          <span>·</span>
+          <a href="https://jax-ml.github.io/scaling-book/applied-training/" target="_blank" rel="noopener">对照英文原版 ↗</a>
+        </div>
+      </header>
+
+      <article class="prose">
+        <blockquote>
+<p><strong>本章导读</strong>：本章是一次“手把手算大账”的综合实战，我们将把前面几章建立的 Roofline、Transformer 数学与分布式并行理论直接应用到 <strong>LLaMA 3-70B</strong> 在 <strong>TPU v5p Pod（8960 芯片）</strong> 上的大规模训练中。你将亲手完成四项核心工程核算：从 <code>config.json</code> 反推 70B 参数量与 15T token 总 FLOPs、评估 40% MFU 下的集群训练天数、拆分显存占用并理解“用大集群是为了算力而非显存”，以及推导出如何组合**数据并行（DP/FSDP）+ 序列并行（SP）+ 张量并行（TP）**以避开通信瓶颈。</p>
+</blockquote>
+<p><em>本节的目标是将上一节的结论应用到一个极其贴近工程实践的问题中：训练 LLaMA 3 系列（herd）模型。与前面几节不同，我们希望这一节的大部分推导都由你亲自动手完成。因此，我们把每个小问题的解答都折叠隐藏了起来，方便你先独立思考。不妨拿起纸笔，亲自算一算吧！</em></p>
+<h3 id="llama-3-的架构长什么样">LLaMA 3 的架构长什么样？</h3>
+<p>LLaMA 3 模型家族<a class="cite-ref" href="#ref-llama3" title="The Llama 3 herd of models">[Grattafiori et al., 2024]</a>包含 3 个主力尺寸：LLaMA 3 8B、70B 和 405B。本节我们主要聚焦于 70B 模型，并将 8B 与 405B 留到文末的练习题中供你探索。下表列出了 LLaMA 3-70B 的架构参数，数据取自 LLaMA 的 <a href="https://huggingface.co/NousResearch/Meta-Llama-3-70B/blob/main/config.json">HuggingFace 页面</a>。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th><strong>超参数（hyperparam）</strong></th>
+<th><strong>数值（value）</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>$$n_\text{layers}$$ (L)</td>
+<td>80</td>
+</tr>
+<tr>
+<td>$$d_\text{model}$$ (D)</td>
+<td>8,192</td>
+</tr>
+<tr>
+<td>$$d_{ff}$$ (F)</td>
+<td>28,672</td>
+</tr>
+<tr>
+<td>$$n_\text{heads}$$ (N)</td>
+<td>64</td>
+</tr>
+<tr>
+<td>$$n_\text{kv_heads}$$ (K)</td>
+<td>8</td>
+</tr>
+<tr>
+<td>$$d_\text{qkv}$$ (H)</td>
+<td>128</td>
+</tr>
+<tr>
+<td>$$n_\text{embeddings}$$ (V)</td>
+<td>128,256</td>
+</tr>
+</tbody>
+</table></div>
+<p>为了展示这些参数查起来有多容易，下面直接贴出原始的配置文件以及字段之间的对应关系：</p>
+<figure class="book-figure"><img src="../assets/img/llama-json.png" alt="" loading="lazy" /></figure>
+<p><em>建议你为各种主流开源大语言模型整理一张包含这些数字的汇总大表，这样就能一眼对比出不同模型所做的架构设计取舍。</em></p>
+<h3 id="估算参数量与-flops">估算参数量与 FLOPs</h3>
+<p><strong>问题：</strong> 根据上面这张表，我们能算出 LLaMA 3-70B 的总参数量吗？🤫 让我们运用<a href="../transformers">第 4 部分</a>的知识，看看能不能正好算出 70B！</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>参数模块（param）</th>
+<th>计算公式（formula）</th>
+<th>参数量（count）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FFW（前馈网络）参数</td>
+<td>d_model * d_ff * 3（对应 SwiGLU 的门控 gate、上投影 up 和下投影 down 三个矩阵）* n_layers</td>
+<td>8,192 * 8,192 * 3.5 * 3 * 80 = <strong>56.3e9</strong></td>
+</tr>
+<tr>
+<td>词表（Vocab）参数</td>
+<td>2（输入词嵌入和输出词嵌入）* n_embeddings * d_model</td>
+<td>2 * 128,256 * 8,192 = <strong>2.1e9</strong></td>
+</tr>
+<tr>
+<td>注意力（Attention）参数</td>
+<td>n_layers * [ 2（对应 q 投影以及拼接后的输出投影）* d_model * n_heads * d_qkv + 2（对应 k 和 v 投影）* d_model * n_kv_heads * d_qkv ]</td>
+<td>80 * (2 * 8,192 * 64 * 128 + 2 * 8,192 * 8 * 128) = <strong>12e9</strong></td>
+</tr>
+<tr>
+<td><strong>总计</strong></td>
+<td></td>
+<td>56.3e9 + 2.1e9 + 12e9 = <strong>70.4e9</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>太棒了！算出来的结果与预期完全吻合。正如预料的那样，你可以看到 FFW 参数在总参数量中占据绝对主导地位，不过注意力层的参数量同样不可小觑。</p>
+<p class="takeaway"><strong>核心要点</strong>：MLP 模块中的 3 个大型权重矩阵比 Transformer 中所有其他张量都要庞大得多，因此在估算模型显存或 FLOPs 时，我们通常几乎可以忽略其他所有参数。以 LLaMA 3-70B 为例，这 3 个矩阵就占了 70B 总参数量中的 56B。</p>
+<p>接下来让我们看看 FLOPs！<em>请回忆<a href="../transformers">第 4 部分</a>中关于训练计算量的通用法则。</em></p>
+<p><strong>问题：</strong> LLaMA 3 在每个训练步（training step）中，每处理一个 token 需要执行多少次 FLOPs？<em>这有助于我们判断整个训练过程究竟有多昂贵。</em></p>
+<details class="problem-details"><summary>想好之后，点击查看解答！</summary><div class="details-body"><p><strong>解答</strong>：正如<a href="../transformers">第 4 部分</a>所示，每个 token 的训练计算量大约为 $$6 \cdot \text{param count}$$ FLOPs，因此这里大约是 <code>6 * 70e9 = 4.2e11</code> FLOPs / token，也就是每个训练步中每个 token 约消耗半个 TFLOP。假设我们处于计算受限（compute-bound）状态且能达到完美的算力利用率，在单颗 TPU v5p 芯片上这大约需要 <code>4.2e11 / 4.59E+14 = 1ms</code>。</p>
+</div></details>
+<p><strong>问题：</strong> LLaMA 3 总共训练了约 15 万亿（15 trillion）个 token。总计算量是多少 FLOPs？</p>
+<details class="problem-details"><summary>想好之后，点击查看解答！</summary><div class="details-body"><p><strong>解答</strong>：这很简单，只需相乘即可：<code>4.2e11 * 15e12 = 6.3e24 FLOPs</code>，也就是 6.3 yottaFLOPs（尧浮点运算）。这简直是个天文数字！在单颗 TPU 上，这需要耗时 <code>6.3e24 / 4.59E+14 = 435 years</code>（435 年）。这个时间同样惊人！</p>
+</div></details>
+<p><strong>问题：</strong> 假设我们打算在一个完整的 TPU v5p Pod（共 16×20×28 = 8960 颗芯片）上进行训练。在 bfloat16 精度、40% MFU（模型算力利用率，Model FLOPs Utilization）且处于计算受限的前提下，完整训练需要多久？</p>
+<details class="problem-details"><summary>想好之后，点击查看解答！</summary><div class="details-body"><p><strong>解答</strong>：我们知道每颗 TPU v5p 的峰值算力为 4.59e14 FLOPs/秒。在 40% MFU 下，总训练时间大约为 <code>T = 6.3e24 / (8960 * 4.59e14 * 0.4) = 3.8e6 seconds</code>（秒）。<strong>换算下来大约是 44 天！</strong> 假设我们确实能够跑到 40% MFU，这个周期是相当合理的。</p>
+</div></details>
+<p><strong>问题：</strong> LLaMA 3-70B 预训练时使用的批次大小（batch size）大约为 4M token。要以这一批次大小完成训练，我们最少需要多少颗 TPU？<em>你可以假设参数为 bfloat16、优化器状态（optimizer state）为 float32，并且每层保存 2 次激活值检查点（activation checkpoints，分别位于每层开头和注意力模块之后）。</em></p>
+<details class="problem-details"><summary>想好之后，点击查看解答！</summary><div class="details-body"><p><strong>解答</strong>：这道题本质上是在问显存占用，因为显存容量是对可用算力规模唯一的硬性约束。训练期间，HBM 显存主要有三大用途：模型参数、优化器状态和激活值检查点。如果我们假设权重采用 bfloat16、优化器状态采用 float32，并采用一种<em>非常</em>保守的激活重计算检查点策略（每层仅保存 2 次），显存开销如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th><strong>显存占用项</strong></th>
+<th><strong>计算式</strong></th>
+<th><strong>大小</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>参数（Params）</strong></td>
+<td>2 * 70GB</td>
+<td>~140GB</td>
+</tr>
+<tr>
+<td><strong>优化器状态（Optimizer State）</strong></td>
+<td>8 * 70GB</td>
+<td>~560GB</td>
+</tr>
+<tr>
+<td><strong>激活值检查点（Activation Checkpoints）</strong></td>
+<td>2 * 8192 * 4e6 * 2 * 80</td>
+<td>~10.5TB</td>
+</tr>
+<tr>
+<td><strong>总计（Total）</strong></td>
+<td></td>
+<td>~11.2TB</td>
+</tr>
+</tbody>
+</table></div>
+<p>这里总计需要约 11.2TB 显存。你可以注意到，哪怕采用了非常保守的检查点策略，激活值检查点依然在总显存中占据绝对大头。从技术上讲，我们还可以进一步缩减到每层 1 个检查点，或者采用微批次（microbatching），不过上面的估算已经足以反映大致图景。在这些假设下，由于每颗 TPU v5p 拥有 96GB HBM，我们至少需要 <code>11.2e12 / 96e9 = 117</code> 颗 TPU。实际上并不算多！</p>
+<p><em>那为什么我们不直接只用 117 颗芯片来训呢？</em> 因为那样训练完需要整整 <code>44 days * 8960 / 117 = 3369 days</code>（3369 天），将近十年！<strong>这也太久了。</strong> 不过，这个计算清楚地说明了一个事实：我们使用超大规模集群并非因为被显存卡住，而是因为我们需要额外的 FLOPs 算力。另外，由于我们保存激活值检查点的频率很低，反向传播时需要大量重计算，实际总计算量会接近 8ND FLOPs 而不是 6ND。</p>
+</div></details>
+<p><strong>问题：</strong> 在与上一题相同的假设下，如果我们使用 8960 颗 TPU v5p 芯片，平均每颗芯片会占用多少显存？</p>
+<details class="problem-details"><summary>想好之后，点击查看解答！</summary><div class="details-body"><p><strong>解答</strong>：总显存需求依然约为 11.2TB，因此摊到每颗芯片上仅约 1.3GB，几乎微不足道。即使我们采用激进得多的检查点策略（例如每层保存 12 个检查点以减少重计算），每颗芯片的显存占用也才 8GB 左右。在这种集群规模下，我们在训练阶段远远不会遇到显存容量瓶颈。</p>
+</div></details>
+<p class="takeaway"><strong>核心要点</strong>：从技术上讲，即使是在规模很小的芯片拓扑上也能训练超大规模模型，代价只是训练周期会极其漫长。只要掌握一次训练总 FLOPs 的计算方法，再结合一个合理的 MFU 假设与已知的集群拓扑，我们就能迅速粗算出整个训练需要耗费多长时间。</p>
+<h3 id="如何为-llama-3-70b-训练进行分片sharding">如何为 LLaMA 3-70B 训练进行分片（Sharding）</h3>
+<p>让我们沿用上面的设定：假设我们要在一个包含 8960 颗芯片的 TPU v5p Pod 上，以 4M token 的批次大小（即每个批次包含 1024 条长度为 4096 的序列）训练 LLaMA 3-70B。接下来讨论一下这个模型最佳的分片策略是什么。</p>
+<p><strong>问题：</strong> 在上述假设下，我们能仅靠 FSDP（全分片数据并行，Fully Sharded Data Parallelism）来训练这个模型吗？先从简单情况开始，假设我们不做任何序列并行/上下文并行（sequence/context parallelism）。<em>这理应是你脑海中浮现的第一个方案，因为它最简单，而且如果可行，就不会引入任何额外的通信开销。</em></p>
+<details class="problem-details"><summary>想好之后，点击查看解答！</summary><div class="details-body"><p><strong>解答</strong>：这个答案会稍微有点“咬文嚼字”。如前所述，LLaMA 3-70B 初始训练时的序列长度为 4K，因此 4M token 的总批次大小对应的*序列级批次大小（sequence batch size）*是 1024。这意味着纯数据并行/FSDP 最多只能切分到 1024 颗芯片上，<em>因为我们总共只有 1024 条序列可以沿数据并行维度进行切分</em>。因此，在“不引入任何额外通信的纯数据并行”这一简单意义下，答案是不行的。下一道题将探讨一个不那么咬文嚼字的版本。</p>
+</div></details>
+<p><strong>问题：</strong> 现在放宽“不做序列切分”的限制。如果我们允许同时在批次（batch）<em>和</em>序列（sequence）两个维度上做 FSDP，那么在 8960 颗芯片上，我们能只靠 FSDP 来训练 LLaMA 3-70B 吗？</p>
+<details class="problem-details"><summary>想好之后，点击查看解答！</summary><div class="details-body"><p><strong>解答</strong>：既然允许同时使用序列/上下文并行（sequence/context parallelism），我们就能扩展到远超 1024 颗芯片的规模。首先来计算每张芯片分到的单设备批次大小（per-device batch size）：如果采用 8960 路 FSDP，每颗 TPU 分到的批次大小为 <code>4 * 1024 * 1024 / 8960 = 468 tokens</code>。根据上一节的结论，当 $$\text{per device batch size} < 2550 / M_X$$ 时，FSDP 会受到 ICI（芯片间互连）带宽的限制。由于完整的 3D Pod 可以动用全部 3 条互连轴（$M_X = 3$），这个下界为 850，而我们的 468 远低于 850。<strong>因此答案依然是否定的——即使动用全部 3 条轴，我们也会彻底陷入通信受限（communication-bound）。</strong></p>
+</div></details>
+<p><strong>问题：</strong> 现在让我们考虑将张量并行（Tensor Parallelism）与 FSDP 混合使用。是否存在某种组合，能让我们保持在计算受限区间内？如果存在，FSDP 和张量并行各自应该切分多少路？</p>
+<details class="problem-details"><summary>想好之后，点击查看解答！</summary><div class="details-body"><p><strong>解答</strong>：首先检查一下这种混合方案在理论上是否可行。我们知道，只有当单芯片批次大小小于 $2550^2 / 2F = 113$ 时，才会无论如何都受限于通信。正如前面算出的，我们的单芯片批次大小是 468，稳稳高于 113，所以这绝对可行！接下来，为了选出最优的 FSDP 路数，可以直接套用上一节的公式：</p>
+<p>$$X_{opt} = \sqrt{\frac{2BN}{F}} = \sqrt{\frac{2 \cdot 4.19e6 \cdot 8960}{28672}} = 1618$$</p>
+<p>将其取整为最接近且合理的 2 的幂次，就能得到大约 <strong>2048 路 FSDP</strong> 搭配 <strong>4 路张量并行</strong>。这套配置跑起来应该会非常高效！</p>
+</div></details>
+<p class="takeaway"><strong>核心要点</strong>：在完整的 TPU v5p Pod 上，我们可以通过组合数据并行（1024 路）、序列并行（2 路）和张量并行（4 路），以 4M token 的批次大小顺利训练 LLaMA 3-70B 而不会陷入通信受限。反观纯 FSDP，或者仅用 FSDP 加序列并行，都会落入通信受限区间。由此可见，我们在上一节推导出来的那些解析公式在工程实战中非常管用。</p>
+<div class="interactive-widget" data-widget="training-parallelism"></div>
+<h2 id="练习题">练习题</h2>
+<p><strong>练习 1 [将 LLaMA 70B 扩展到更多芯片]：</strong> 假设我们想在保持相同批次大小的前提下，用 4 个 Pod 来训练 LLaMA 3-70B。此时应当采用怎样的并行方案？我们会处于计算受限还是通信受限？整个训练大约需要多长时间？<em>请注意使用正确的屋顶线（roofline）界限。</em></p>
+<p><strong>练习 2 [LLaMA 405B]：</strong></p>
+<p>(a) 查阅 LLaMA 3-405B 的<a href="https://huggingface.co/NousResearch/Hermes-3-Llama-3.1-405B/blob/main/config.json">配置文件</a>（这是一个受限访问模型，你可能需要先登录并申请权限才能查看），仿照前文列出一张包含所有关键超参数的表格。该模型总共有多少参数？每个训练步需要多少 FLOPs？如果训练 15T token，总计需要执行多少 FLOPs？</p>
+<p>(b) 假设我们计划在 8 个 TPU v5p Pod 上进行训练。应当选择哪种并行策略？训练大约需要耗时多久？此时系统是计算受限还是通信受限？</p>
+<h3 class="next-section">第 6 部分到此结束！想继续学习第 7 部分关于 Transformer 推理的内容，请<a href="../inference">点击这里</a>。</h3>
+
+      </article>
+
+      
+      <section class="endnotes-section" id="references"><h2>参考文献（References）</h2><ol><li id="ref-llama3">Grattafiori, Aaron and Dubey, Abhimanyu and Jauhri, Abhinav and Pandey, Abhinav and Kadian, Abhishek and Al-Dahle, Ahmad and Letman, Aiesha and Mathur, Akhil and Schelten, Alan and Vaughan, Alex and Yang, Amy and Fan, Angela and Goyal, Anirudh and Hartshorn, Anthony and Yang, Aobo and Mitra, Archi and Sravankumar, Archie and Korenev, Artem and Hinsvark, Arthur and Rao, Arun and Zhang, Aston and Rodriguez, Aurelien and Gregerson, Austen and Spataru, Ava and Roziere, Baptiste and Biron, Bethany and Tang, Binh and Chern, Bobbie and Caucheteux, Charlotte and Nayak, Chaya and Bi, Chloe and Marra, Chris and McConnell, Chris and Keller, Christian and Touret, Christophe and Wu, Chunyang and Wong, Corinne and Ferrer, Cristian Canton and Nikolaidis, Cyrus and Allonsius, Damien and Song, Daniel and Pintz, Danielle and Livshits, Danny and Wyatt, Danny and Esiobu, David and Choudhary, Dhruv and Mahajan, Dhruv and Garcia-Olano, Diego and Perino, Diego and Hupkes, Dieuwke and Lakomkin, Egor and AlBadawy, Ehab and Lobanova, Elina and Dinan, Emily and Smith, Eric Michael and Radenovic, Filip and Guzmán, Francisco and Zhang, Frank and Synnaeve, Gabriel and Lee, Gabrielle and Anderson, Georgia Lewis and Thattai, Govind and Nail, Graeme and Mialon, Gregoire and Pang, Guan and Cucurell, Guillem and Nguyen, Hailey and Korevaar, Hannah and Xu, Hu and Touvron, Hugo and Zarov, Iliyan and Ibarra, Imanol Arrieta and Kloumann, Isabel and Misra, Ishan and Evtimov, Ivan and Zhang, Jack and Copet, Jade and Lee, Jaewon and Geffert, Jan and Vranes, Jana and Park, Jason and Mahadeokar, Jay and Shah, Jeet and van der Linde, Jelmer and Billock, Jennifer and Hong, Jenny and Lee, Jenya and Fu, Jeremy and Chi, Jianfeng and Huang, Jianyu and Liu, Jiawen and Wang, Jie and Yu, Jiecao and Bitton, Joanna and Spisak, Joe and Park, Jongsoo and Rocca, Joseph and Johnstun, Joshua and Saxe, Joshua and Jia, Junteng and Alwala, Kalyan Vasuden and Prasad, Karthik and Upasani, Kartikeya and Plawiak, Kate and Li, Ke and Heafield, Kenneth and Stone, Kevin and El-Arini, Khalid and Iyer, Krithika and Malik, Kshitiz and Chiu, Kuenley and Bhalla, Kunal and Lakhotia, Kushal and Rantala-Yeary, Lauren and van der Maaten, Laurens and Chen, Lawrence and Tan, Liang and Jenkins, Liz and Martin, Louis and Madaan, Lovish and Malo, Lubo and Blecher, Lukas and Landzaat, Lukas and de Oliveira, Luke and Muzzi, Madeline and Pasupuleti, Mahesh and Singh, Mannat and Paluri, Manohar and Kardas, Marcin and Tsimpoukelli, Maria and Oldham, Mathew and Rita, Mathieu and Pavlova, Maya and Kambadur, Melanie and Lewis, Mike and Si, Min and Singh, Mitesh Kumar and Hassan, Mona and Goyal, Naman and Torabi, Narjes and Bashlykov, Nikolay and Bogoychev, Nikolay and Chatterji, Niladri and Zhang, Ning and Duchenne, Olivier and Çelebi, Onur and Alrassy, Patrick and Zhang, Pengchuan and Li, Pengwei and Vasic, Petar and Weng, Peter and Bhargava, Prajjwal and Dubal, Pratik and Krishnan, Praveen and Koura, Punit Singh and Xu, Puxin and He, Qing and Dong, Qingxiao and Srinivasan, Ragavan and Ganapathy, Raj and Calderer, Ramon and Cabral, Ricardo Silveira and Stojnic, Robert and Raileanu, Roberta and Maheswari, Rohan and Girdhar, Rohit and Patel, Rohit and Sauvestre, Romain and Polidoro, Ronnie and Sumbaly, Roshan and Taylor, Ross and Silva, Ruan and Hou, Rui and Wang, Rui and Hosseini, Saghar and Chennabasappa, Sahana and Singh, Sanjay and Bell, Sean and Kim, Seohyun Sonia and Edunov, Sergey and Nie, Shaoliang and Narang, Sharan and Raparthy, Sharath and Shen, Sheng and Wan, Shengye and Bhosale, Shruti and Zhang, Shun and Vandenhende, Simon and Batra, Soumya and Whitman, Spencer and Sootla, Sten and Collot, Stephane and Gururangan, Suchin and Borodinsky, Sydney and Herman, Tamar and Fowler, Tara and Sheasha, Tarek and Georgiou, Thomas and Scialom, Thomas and Speckbacher, Tobias and Mihaylov, Todor and Xiao, Tong and Karn, Ujjwal and Goswami, Vedanuj and Gupta, Vibhor and Ramanathan, Vignesh and Kerkez, Viktor and Gonguet, Vincent and Do, Virginie and Vogeti, Vish and Albiero, Vítor and Petrovic, Vladan and Chu, Weiwei and Xiong, Wenhan and Fu, Wenyin and Meers, Whitney and Martinet, Xavier and Wang, Xiaodong and Wang, Xiaofang and Tan, Xiaoqing Ellen and Xia, Xide and Xie, Xinfeng and Jia, Xuchao and Wang, Xuewei and Goldschlag, Yaelle and Gaur, Yashesh and Babaei, Yasmine and Wen, Yi and Song, Yiwen and Zhang, Yuchen and Li, Yue and Mao, Yuning and Coudert, Zacharie Delpierre and Yan, Zheng and Chen, Zhengxing and Papakipos, Zoe and Singh, Aaditya and Srivastava, Aayushi and Jain, Abha and Kelsey, Adam and Shajnfeld, Adam and Gangidi, Adithya and Victoria, Adolfo and Goldstand, Ahuva and Menon, Ajay and Sharma, Ajay and Boesenberg, Alex and Baevski, Alexei and Feinstein, Allie and Kallet, Amanda and Sangani, Amit and Teo, Amos and Yunus, Anam and Lupu, Andrei and Alvarado, Andres and Caples, Andrew and Gu, Andrew and Ho, Andrew and Poulton, Andrew and Ryan, Andrew and Ramchandani, Ankit and Dong, Annie and Franco, Annie and Goyal, Anuj and Saraf, Aparajita and Chowdhury, Arkabandhu and Gabriel, Ashley and Bharambe, Ashwin and Eisenman, Assaf and Yazdan, Azadeh and James, Beau and Maurer, Ben and Leonhardi, Benjamin and Huang, Bernie and Loyd, Beth and De Paola, Beto and Paranjape, Bhargavi and Liu, Bing and Wu, Bo and Ni, Boyu and Hancock, Braden and Wasti, Bram and Spence, Brandon and Stojkovic, Brani and Gamido, Brian and Montalvo, Britt and Parker, Carl and Burton, Carly and Mejia, Catalina and Liu, Ce and Wang, Changhan and Kim, Changkyu and Zhou, Chao and Hu, Chester and Chu, Ching-Hsiang and Cai, Chris and Tindal, Chris and Feichtenhofer, Christoph and Gao, Cynthia and Civin, Damon and Beaty, Dana and Kreymer, Daniel and Li, Daniel and Adkins, David and Xu, David and Testuggine, Davide and David, Delia and Parikh, Devi and Liskovich, Diana and Foss, Didem and Wang, Dingkang and Le, Duc and Holland, Dustin and Dowling, Edward and Jamil, Eissa and Montgomery, Elaine and Presani, Eleonora and Hahn, Emily and Wood, Emily and Le, Eric-Tuan and Brinkman, Erik and Arcaute, Esteban and Dunbar, Evan and Smothers, Evan and Sun, Fei and Kreuk, Felix and Tian, Feng and Kokkinos, Filippos and Ozgenel, Firat and Caggioni, Francesco and Kanayet, Frank and Seide, Frank and Florez, Gabriela Medina and Schwarz, Gabriella and Badeer, Gada and Swee, Georgia and Halpern, Gil and Herman, Grant and Sizov, Grigory and Guangyi and Zhang and Lakshminarayanan, Guna and Inan, Hakan and Shojanazeri, Hamid and Zou, Han and Wang, Hannah and Zha, Hanwen and Habeeb, Haroun and Rudolph, Harrison and Suk, Helen and Aspegren, Henry and Goldman, Hunter and Zhan, Hongyuan and Damlaj, Ibrahim and Molybog, Igor and Tufanov, Igor and Leontiadis, Ilias and Veliche, Irina-Elena and Gat, Itai and Weissman, Jake and Geboski, James and Kohli, James and Lam, Janice and Asher, Japhet and Gaya, Jean-Baptiste and Marcus, Jeff and Tang, Jeff and Chan, Jennifer and Zhen, Jenny and Reizenstein, Jeremy and Teboul, Jeremy and Zhong, Jessica and Jin, Jian and Yang, Jingyi and Cummings, Joe and Carvill, Jon and Shepard, Jon and McPhie, Jonathan and Torres, Jonathan and Ginsburg, Josh and Wang, Junjie and Wu, Kai and U, Kam Hou and Saxena, Karan and Khandelwal, Kartikay and Zand, Katayoun and Matosich, Kathy and Veeraraghavan, Kaushik and Michelena, Kelly and Li, Keqian and Jagadeesh, Kiran and Huang, Kun and Chawla, Kunal and Huang, Kyle and Chen, Lailin and Garg, Lakshya and A, Lavender and Silva, Leandro and Bell, Lee and Zhang, Lei and Guo, Liangpeng and Yu, Licheng and Moshkovich, Liron and Wehrstedt, Luca and Khabsa, Madian and Avalani, Manav and Bhatt, Manish and Mankus, Martynas and Hasson, Matan and Lennie, Matthew and Reso, Matthias and Groshev, Maxim and Naumov, Maxim and Lathi, Maya and Keneally, Meghan and Liu, Miao and Seltzer, Michael L and Valko, Michal and Restrepo, Michelle and Patel, Mihir and Vyatskov, Mik and Samvelyan, Mikayel and Clark, Mike and Macey, Mike and Wang, Mike and Hermoso, Miquel Jubert and Metanat, Mo and Rastegari, Mohammad and Bansal, Munish and Santhanam, Nandhini and Parks, Natascha and White, Natasha and Bawa, Navyata and Singhal, Nayan and Egebo, Nick and Usunier, Nicolas and Mehta, Nikhil and Laptev, Nikolay Pavlovich and Dong, Ning and Cheng, Norman and Chernoguz, Oleg and Hart, Olivia and Salpekar, Omkar and Kalinli, Ozlem and Kent, Parkin and Parekh, Parth and Saab, Paul and Balaji, Pavan and Rittner, Pedro and Bontrager, Philip and Roux, Pierre and Dollar, Piotr and Zvyagina, Polina and Ratanchandani, Prashant and Yuvraj, Pritish and Liang, Qian and Alao, Rachad and Rodriguez, Rachel and Ayub, Rafi and Murthy, Raghotham and Nayani, Raghu and Mitra, Rahul and Parthasarathy, Rangaprabhu and Li, Raymond and Hogan, Rebekkah and Battey, Robin and Wang, Rocky and Howes, Russ and Rinott, Ruty and Mehta, Sachin and Siby, Sachin and Bondu, Sai Jayesh and Datta, Samyak and Chugh, Sara and Hunt, Sara and Dhillon, Sargun and Sidorov, Sasha and Pan, Satadru and Mahajan, Saurabh and Verma, Saurabh and Yamamoto, Seiji and Ramaswamy, Sharadh and Lindsay, Shaun and Lindsay, Shaun and Feng, Sheng and Lin, Shenghao and Zha, Shengxin Cindy and Patil, Shishir and Shankar, Shiva and Zhang, Shuqiang and Zhang, Shuqiang and Wang, Sinong and Agarwal, Sneha and Sajuyigbe, Soji and Chintala, Soumith and Max, Stephanie and Chen, Stephen and Kehoe, Steve and Satterfield, Steve and Govindaprasad, Sudarshan and Gupta, Sumit and Deng, Summer and Cho, Sungmin and Virk, Sunny and Subramanian, Suraj and Choudhury, Sy and Goldman, Sydney and Remez, Tal and Glaser, Tamar and Best, Tamara and Koehler, Thilo and Robinson, Thomas and Li, Tianhe and Zhang, Tianjun and Matthews, Tim and Chou, Timothy and Shaked, Tzook and Vontimitta, Varun and Ajayi, Victoria and Montanez, Victoria and Mohan, Vijai and Kumar, Vinay Satish and Mangla, Vishal and Ionescu, Vlad and Poenaru, Vlad and Mihailescu, Vlad Tiberiu and Ivanov, Vladimir and Li, Wei and Wang, Wenchen and Jiang, Wenwen and Bouaziz, Wes and Constable, Will and Tang, Xiaocheng and Wu, Xiaojian and Wang, Xiaolan and Wu, Xilun and Gao, Xinbo and Kleinman, Yaniv and Chen, Yanjun and Hu, Ye and Jia, Ye and Qi, Ye and Li, Yenda and Zhang, Yilin and Zhang, Ying and Adi, Yossi and Nam, Youngjin and Yu and Wang and Zhao, Yu and Hao, Yuchen and Qian, Yundi and Li, Yunlu and He, Yuzi and Rait, Zach and DeVito, Zachary and Rosnbrick, Zef and Wen, Zhaoduo and Yang, Zhenyu and Zhao, Zhiwei and Ma, Zhiyu. (2024). <strong>The Llama 3 herd of models</strong>. arXiv [cs.AI]</li></ol></section>
+      
+    <nav class="chapter-pager" aria-label="章节导航">
+      <a class="pager-card prev" href="../training/"><span class="pager-dir">← 上一章 (Part 5)</span><span class="pager-title">训练并行化策略</span></a>
+      <a class="pager-card next" href="../inference/"><span class="pager-dir">下一章 (Part 7) →</span><span class="pager-title">Transformer 推理</span></a>
+    </nav>
+  
+    </main>
+
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h3"><a href="#llama-3-的架构长什么样">LLaMA 3 的架构长什么样？</a></li><li class="toc-h3"><a href="#估算参数量与-flops">估算参数量与 FLOPs</a></li><li class="toc-h3"><a href="#如何为-llama-3-70b-训练进行分片sharding">如何为 LLaMA 3-70B 训练进行分片（Sharding）</a></li><li class="toc-h2"><a href="#练习题">练习题</a></li></ul></aside>
+  </div>
+
+  <div class="lightbox" id="imgLightbox" hidden>
+    <img id="lightboxImg" src="" alt="" />
+  </div>
+
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>
