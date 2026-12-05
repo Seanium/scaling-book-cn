@@ -87,31 +87,31 @@
 </thead>
 <tbody>
 <tr>
-<td>$$n_\text{layers}$$ (L)</td>
+<td>\(n_\text{layers}\) (L)</td>
 <td style="text-align:center">80</td>
 </tr>
 <tr>
-<td>$$d_\text{model}$$ (D)</td>
+<td>\(d_\text{model}\) (D)</td>
 <td style="text-align:center">8,192</td>
 </tr>
 <tr>
-<td>$$d_{ff}$$ (F)</td>
+<td>\(d_{ff}\) (F)</td>
 <td style="text-align:center">28,672</td>
 </tr>
 <tr>
-<td>$$n_\text{heads}$$ (N)</td>
+<td>\(n_\text{heads}\) (N)</td>
 <td style="text-align:center">64</td>
 </tr>
 <tr>
-<td>$$n_\text{kv heads}$$ (K)</td>
+<td>\(n_\text{kv heads}\) (K)</td>
 <td style="text-align:center">8</td>
 </tr>
 <tr>
-<td>$$d_\text{qkv}$$ (H)</td>
+<td>\(d_\text{qkv}\) (H)</td>
 <td style="text-align:center">128</td>
 </tr>
 <tr>
-<td>$$n_\text{embeddings}$$ (V)</td>
+<td>\(n_\text{embeddings}\) (V)</td>
 <td style="text-align:center">128,256</td>
 </tr>
 </tbody>
@@ -158,9 +158,9 @@
 </div></details>
 <p><strong>问题：</strong> 在上述批大小和量化配置下，部署在 TPU v5e <code>4x2</code> 上时，每步解码（Decode Step）的延迟大约是多少？吞吐量（tokens / sec / chip）又是多少？如果换成 <code>4x4</code> 呢？<em>假设我们在 bfloat16 下执行浮点运算（FLOPs），且所有张量都已充分分片。</em></p>
 <details class="problem-details"><summary>点击查看解答</summary><div class="details-body"><p>我们可以直接套用上一节给出的通用公式：</p>
-<p>$$\begin{align*}
+<p>\[\begin{align*}
 \tiny \text{Theoretical Step Time (General)} = \underbrace{\frac{\text{Batch Size} \times \text{KV Cache Size}}{\tiny \text{Total Memory Bandwidth}}}_{\text{Attention (always bandwidth-bound)}} + \underbrace{\max\left(\frac{2 \times \text{Batch Size} \times \text{Parameter Count}}{\text{Total FLOPs/s}}, \frac{\text{Parameter Size}}{\text{Total Memory Bandwidth}}\right)}_{\tiny \text{MLP (can be compute-bound)}}
-\end{align*}$$</p>
+\end{align*}\]</p>
 <p>由于这里权重是 int8 而浮点计算在 bfloat16 下执行，临界批大小（Critical Batch Size）大约为 120。我们也可以手动算出右侧 $\max$ 中的两项，不过这个计算此前已经重复过多次了。<strong>显然，此时无论是矩阵乘法还是注意力计算，我们都深处于显存带宽受限区（Memory-bound Regime）。</strong></p>
 <p>因此，纯粹从显存带宽出发，单步延迟基本就是 <code>(KV size + param size) / (8 * HBM bandwidth) = 112e9 / (8 * 8.2e11) = 17ms</code>。<strong>所以理论上的单步时间约为 17ms。</strong> 对应的系统总吞吐量为 <code>32 / .017 = 1882 tokens / sec</code>，折合单芯片吞吐量为 <code>1882 / 8 = 235 tokens / sec / chip</code>。</p>
 <p>这里还有一个需要注意的前提：检查矩阵乘法是否会受限于芯片间互联带宽（ICI-bound）。此处我们可以将 2 个拓扑轴都用于模型并行，因此理论上只有当 $Y > 2 * F / 2200 = 2 * 28672 / 2200 = 26$ 时才会受限于 ICI 通信——我们当前只有 8 颗芯片，完全绰绰有余！</p>
@@ -170,9 +170,9 @@
 <p>现在让我们花一点时间纯粹从吞吐量（Throughput）的视角来思考问题。在优化吞吐量时，我们的目标是进入计算受限区（Compute-bound），也就是尽可能吃满 TPU 矩阵乘法单元（MXU）的全部算力。通常这意味着我们要尽可能增大批大小，让每次权重加载都能伴随尽可能多的计算量。</p>
 <p><strong>问题：</strong> 在 TPU v5e 上，如果权重和激活值都使用 bfloat16，批大小需要达到多大才能让矩阵乘法进入计算受限区？如果采用 int8 权重但用 bfloat16 执行 FLOPs 呢？如果 int8 权重配合 int8 FLOPs 又会怎样？</p>
 <details class="problem-details"><summary>点击查看解答</summary><div class="details-body"><p>正如第 7 部分所讨论的，对于任意满足 $B \ll D, F$ 的 bfloat16 矩阵乘法，有：</p>
-<p>$$\begin{equation*}
+<p>\[\begin{equation*}
 T_\text{math} > T_\text{comms} \leftrightarrow \frac{2BDF}{2DF} \geq \frac{\text{TPU bfloat16 FLOPs/s}}{\text{HBM bandwidth}} = 240
-\end{equation*}$$</p>
+\end{equation*}\]</p>
 <p>当权重变为 int8 时，分母中的权重字节数少了一个系数 2，因此不等式变为 $2BDF / DF = 2B > 240$，等价于 $B > 120$——临界批大小直接砍半。这对推理部署非常有利！而当我们同时采用 int8 权重与 int8 FLOPs 时，分子中的 TPU 峰值算力需要替换为 int8 算力，它从 bfloat16 的 <code>1.97e14</code> 翻倍至 <code>3.94e14</code>。这意味着临界批大小又回到了起点，大约为 $B > 240$。</p>
 <p>“int8 权重 + bfloat16 算力”（即常说的 W8A16）的组合在工程实践中非常普遍，因为对参数做无损量化往往比用低精度执行算术运算容易得多。</p>
 </div></details>
@@ -226,10 +226,10 @@ T_\text{math} > T_\text{comms} \leftrightarrow \frac{2BDF}{2DF} \geq \frac{\text
 <details class="problem-details"><summary>点击查看解答</summary><div class="details-body"><p>这同样非常直观，因为我们选定的批大小恰好塞满了全部 HBM！于是问题就退化为：把一整颗 TPU v5e 的 HBM 数据全部搬运进 MXU 需要多长时间？也就是 <code>v5e HBM / v5e HBM memory bandwidth = 16GB / 8.2e11 = 19ms</code>，即 <strong>19ms / step</strong>。假设生成内容的中位长度为 512 个 token，那么完整解码一条请求大约需要 9 秒。需要注意的是，如果减小批大小，延迟可以略微下降——例如在 int4 精度下，如果只考虑加载模型参数本身（此时 HBM 未被塞满），最低延迟大约是 10ms / step。</p>
 </div></details>
 <p class="takeaway"><strong>要点总结</strong>：我们始终可以通过计算“将全部模型参数从 HBM 加载到 MXU 需要多长时间”来估算解码延迟的下界。当 KV Cache 较小时，你可以把每一层想象成逐块读取权重、算完即丢的过程。除非批大小很大或者存在大量跨设备通信，否则这个下界通常相当准确（误差在 1.5 倍以内）。而当批大小变大后，我们必须把 KV Cache 的读取时间也纳入建模，因为此时它已经盖过了参数读取的开销。</p>
-<p>同理，在算力受限区（FLOPs-bound regime，例如训练或大批量推理），我们可以直接使用忽略通信开销的理论下界：$$\text{Total FLOPs} / (N \cdot C) = 2 \cdot \text{param count} \cdot B / (N \cdot C)$$。</p>
+<p>同理，在算力受限区（FLOPs-bound regime，例如训练或大批量推理），我们可以直接使用忽略通信开销的理论下界：\(\text{Total FLOPs} / (N \cdot C) = 2 \cdot \text{param count} \cdot B / (N \cdot C)\)。</p>
 <p><strong>问题：</strong> 在上述三种精度配置下，单芯片吞吐量（以每秒查询数 queries / chip，即 QPS / chip 计）分别是多少？<em>你可以假设解码生成的中位长度为 512 个 token。</em></p>
 <details class="problem-details"><summary>点击查看解答</summary><div class="details-body"><p>这是一个至关重要的问题，因为它直接对应着每 token 的推理成本（cost / token）。</p>
-<p>在中位解码长度为 512 token 的假设下，单芯片吞吐量就是 $$B / (\text{per-step latency} \cdot \text{median steps} \cdot N) \approx 43 / (0.019 * 512 * N)$$。这大约等于 $$(4.42 / N)$$ QPS，将各自的芯片数 $$N$$ 代入即可得到：</p>
+<p>在中位解码长度为 512 token 的假设下，单芯片吞吐量就是 \(B / (\text{per-step latency} \cdot \text{median steps} \cdot N) \approx 43 / (0.019 * 512 * N)\)。这大约等于 \((4.42 / N)\) QPS，将各自的芯片数 \(N\) 代入即可得到：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -282,15 +282,15 @@ T_\text{math} > T_\text{comms} \leftrightarrow \frac{2BDF}{2DF} \geq \frac{\text
 </div></details>
 <p><strong>问题：</strong> 现在让我们深入剖析分片（Sharding）问题。假设我们希望在 TPU v5e <code>4x8</code> 上以 bfloat16 精度提供推理服务。在生成（Generation）阶段，我们应当采用什么分片策略？能否避免陷入通信受限（Communication-bound）？</p>
 <details class="problem-details"><summary>点击查看解答</summary><div class="details-body"><p>正如上一节所讨论的，在生成阶段我们实际上只有一种核心分片选择：模型并行（Model Parallelism，即张量并行）。那么模型并行最多能做到多少路才不会沦为通信受限？根据上一节的结论，模型大致会在满足以下条件时受限于通信：</p>
-<p>$$Y > \frac{F \cdot M_Y}{2200}$$</p>
-<p>对于 LLaMA 3-70B，我们有 <code>F = 28,672</code>。如果沿 2 个拓扑轴进行模型分片，那么上限大约为 $$Y = 28672 \cdot 2 / 2200 = 26$$。这意味着一般而言我们最多只能扩展到 16 颗芯片而不受通信拖累——也就是说可以很好地跑在 <code>4x4</code> 上，但跑在 <code>4x8</code> 上就会撞墙。况且由于现实中计算与通信无法做到完美重叠（Overlap），就连这个理论估算都还是偏乐观的。</p>
+<p>\[Y > \frac{F \cdot M_Y}{2200}\]</p>
+<p>对于 LLaMA 3-70B，我们有 <code>F = 28,672</code>。如果沿 2 个拓扑轴进行模型分片，那么上限大约为 \(Y = 28672 \cdot 2 / 2200 = 26\)。这意味着一般而言我们最多只能扩展到 16 颗芯片而不受通信拖累——也就是说可以很好地跑在 <code>4x4</code> 上，但跑在 <code>4x8</code> 上就会撞墙。况且由于现实中计算与通信无法做到完美重叠（Overlap），就连这个理论估算都还是偏乐观的。</p>
 <p><strong>结论：我们实际上无法在 <code>4x8</code> 上用纯模型并行高效服务。</strong> 在这种场景下，最好的选择是 <code>4x2</code>，<em>顶多</em>用到 <code>4x4</code>。</p>
 <p>不过，正如我们之前讨论过的，当批大小较小时，我们往往能够施展更大路数的模型并行而不会显著损害吞吐量，因为此时模型本就处于显存带宽受限区，而非算力受限区。前面提到过这个临界值大致是 $Y=F / (8\cdot B)$，因此若批大小为 64，理论上我们最多可以做到 <code>Y = 28,672 / (8 * 64) = 56</code> 路模型并行才会受限于 ICI 通信。为了做个量级核验（Sanity Check），我们可以直接比较单个矩阵乘法的 $T_\text{ici comms}$、$T_\text{hbm comms}$ 和 $T_\text{math}$。显然有：</p>
-<p>$$\begin{align*}T_\text{ici comms} = \frac{2BD}{W_\text{ici}} && T_\text{hbm comms} = \frac{2DF}{Y \cdot W_\text{hbm}} && T_\text{math} = \frac{2BDF}{Y \cdot C}\end{align*}$$</p>
+<p>\[\begin{align*}T_\text{ici comms} = \frac{2BD}{W_\text{ici}} && T_\text{hbm comms} = \frac{2DF}{Y \cdot W_\text{hbm}} && T_\text{math} = \frac{2BDF}{Y \cdot C}\end{align*}\]</p>
 <p>对于 <code>4x8</code>（32 芯片），代入可得 $T_\text{ici comms}$ = <code>(2 * 64 * 8192) / 9e10 = 11us</code>，$T_\text{hbm comms}$ = <code>(2 * 8192 * 28,672) / (32 * 8.2e11) = 18us</code>，而 $T_\text{math}$ = <code>(2 * 64 * 8192 * 28,672) / (32 * 1.97e14) = 4us</code>。可见理论上我们依然处于 HBM 带宽受限状态，这是个好消息！<em>注意：从 <code>4x4</code> 扩展到 <code>4x8</code> 在吞吐量层面可能并没有帮助，但它能够有效降低延迟！</em></p>
 <p>再回头看看 int8 和 int4 的配置（分别是 <code>4x4</code> 和 <code>2x4</code>），它们<em>完全可以</em>用纯模型并行跑得很好。由此我们发现，量化除了带来更快的算力与更小的显存外，还带来了另一项实打实的优势：它让我们在撞上通信墙之前能够使用更大的批大小。<strong>因此这个故事的结局是：在 bfloat16 的 <code>4x8</code> 上我们无法达到峰值吞吐，但对于 int8 和 int4 配置，纯模型并行完全可行。</strong></p>
 </div></details>
-<p class="takeaway"><strong>工程提示</strong>：有效模型并行度的上限取决于 $$d_{ff}$$ 以及用于分片的拓扑轴数。根据模型规模的不同，这一上限通常落在 8 到 32 之间。你也可以突破这一上限以换取更低的延迟，但代价是会损失一部分吞吐量。</p>
+<p class="takeaway"><strong>工程提示</strong>：有效模型并行度的上限取决于 \(d_{ff}\) 以及用于分片的拓扑轴数。根据模型规模的不同，这一上限通常落在 8 到 32 之间。你也可以突破这一上限以换取更低的延迟，但代价是会损失一部分吞吐量。</p>
 <h3 id="prefill-阶段又该如何考量">Prefill 阶段又该如何考量？</h3>
 <p>到目前为止我们基本忽略了预填充（Prefill）阶段，因为它的性能建模要简单得多。现在让我们把几个概念串联起来，拼出端到端推理服务的完整图景。</p>
 <p><strong>问题：</strong> 假设我们在 Prefill 阶段实现了 40% 的算力利用率（FLOPs utilization / MFU）。在 16 颗 TPU v5e 芯片上，对一段长度为 8192 的提示词做一次 Prefill 需要多长时间？</p>

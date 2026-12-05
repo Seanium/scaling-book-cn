@@ -106,6 +106,32 @@ function stripFrontmatter(mdText) {
   return { fm, body: mdText.slice(m[0].length) };
 }
 
+// Match kramdown's exact $$...$$ rule:
+// - Standalone on its own line, multiline, or containing \begin{...} => display math \[...\]
+// - Surrounded by text/table cells on the same line (or inside inline contexts) => inline math \(...\)
+function normalizeKramdownMath(rawText, forceInline = false) {
+  return rawText.replace(/\$\$([\s\S]*?)\$\$/g, (match, inner, offset, full) => {
+    const hasBlockEnv = /\\begin\{(equation\*?|align\*?|gather\*?|multline\*?|eqnarray\*?)\}/.test(inner);
+    const isMultiline = inner.includes('\n');
+    if (hasBlockEnv || isMultiline) {
+      return `\\[${inner}\\]`;
+    }
+    if (forceInline) {
+      return `\\(${inner}\\)`;
+    }
+    const lineStart = full.lastIndexOf('\n', offset - 1) + 1;
+    let lineEnd = full.indexOf('\n', offset + match.length);
+    if (lineEnd === -1) lineEnd = full.length;
+    const before = full.slice(lineStart, offset).trim();
+    const after = full.slice(offset + match.length, lineEnd).trim();
+    const beforeClean = before.replace(/^[>\s]+/, '');
+    if (beforeClean === '' && after === '') {
+      return `\\[${inner}\\]`;
+    }
+    return `\\(${inner}\\)`;
+  });
+}
+
 function renderMarkdownProtected(rawMd, mdEngine) {
   const store = [];
   const hold = (text) => {
@@ -119,6 +145,8 @@ function renderMarkdownProtected(rawMd, mdEngine) {
   s = s.replace(/(^|\n)(```[^\n]*\n[\s\S]*?\n```|~~~[^\n]*\n[\s\S]*?\n~~~)/g, (_, pre, block) => pre + hold(block));
   // 2. Protect inline code
   s = s.replace(/`[^`\n]+`/g, (m) => hold(m));
+  // 2b. Convert kramdown $$...$$ into \[...\] (block) vs \(...\) (inline)
+  s = normalizeKramdownMath(s, false);
   // 3. Protect LaTeX display environments & delimiters
   s = s.replace(/\\\[[\s\S]*?\\\]/g, (m) => hold(m));
   s = s.replace(/\$\$[\s\S]*?\$\$/g, (m) => hold(m));
@@ -126,6 +154,11 @@ function renderMarkdownProtected(rawMd, mdEngine) {
   // 4. Protect LaTeX inline delimiters \( ... \) and $ ... $
   s = s.replace(/\\\([\s\S]*?\\\)/g, (m) => hold(m));
   s = s.replace(/(?<!\\)\$(?!\$)(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)(?<!\\)\$/g, (m) => hold(m));
+
+  // 4b. Pre-convert **bold** and CJK-adjacent *italic* before markdown-it so CJK punctuation never fails CommonMark flanking rules!
+  // Safe because code blocks, inline code, and all math spans are currently held in @@HOLD_...@@ placeholders.
+  s = s.replace(/\*\*(?!\s)((?:(?!\*\*)[^\n])+?)(?<!\s)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(?<!\*)\*(?!\s)([^*\n]*[\u4e00-\u9fff“”（）《》「」][^*\n]*?)(?<!\s)\*(?!\*)/g, '<em>$1</em>');
 
   // Restore code blocks right before markdown-it so markdown-it highlights code, while keeping math protected!
   const mathPlaceholders = new Set();
@@ -149,10 +182,13 @@ function renderInlineProtected(rawText, mdEngine) {
   const store = [];
   let s = rawText;
   s = s.replace(/`[^`\n]+`/g, (m) => { const i = store.length; store.push({ t: m, code: true }); return `@@IH_${i}@@`; });
+  s = normalizeKramdownMath(s, true);
   s = s.replace(/\\\[[\s\S]*?\\\]/g, (m) => { const i = store.length; store.push({ t: m, code: false }); return `@@IH_${i}@@`; });
   s = s.replace(/\$\$[\s\S]*?\$\$/g, (m) => { const i = store.length; store.push({ t: m, code: false }); return `@@IH_${i}@@`; });
   s = s.replace(/\\\([\s\S]*?\\\)/g, (m) => { const i = store.length; store.push({ t: m, code: false }); return `@@IH_${i}@@`; });
   s = s.replace(/(?<!\\)\$(?!\$)(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)(?<!\\)\$/g, (m) => { const i = store.length; store.push({ t: m, code: false }); return `@@IH_${i}@@`; });
+  s = s.replace(/\*\*(?!\s)((?:(?!\*\*)[^\n])+?)(?<!\s)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(?<!\*)\*(?!\s)([^*\n]*[\u4e00-\u9fff“”（）《》「」][^*\n]*?)(?<!\s)\*(?!\*)/g, '<em>$1</em>');
   for (let i = 0; i < store.length; i++) {
     if (store[i].code) s = s.replace(`@@IH_${i}@@`, () => store[i].t);
   }

@@ -201,7 +201,7 @@ y = jax.jit(multiply)(jnp.ones((<span class="hljs-number">128</span>, <span clas
 <p>我们预期这个通信操作应该耗时多久？我们在一个 TPU v2 4x2 拓扑上执行 ReduceScatter，按理只需要在双向带宽为 <code>1.2e11</code> bytes/s 的链路上跳 1 跳（one hop）。该数组全局大小为 <code>2*32*1024*8192</code> 字节，由于批次轴做了 4 路分片，每个分片的大小为 <code>2*8*1024*8192=128MB</code>。因此耗时应大约为 1.1ms。<strong>实际耗时是多少？</strong> 性能剖析报告显示为 1.13ms。这说明我们的通信性能已经极其逼近硬件屋顶线了！</p>
 <p><strong>再来看看注意力（Attention）模块！</strong> 下面是注意力组件的性能剖析视图：</p>
 <figure class="book-figure"><img src="../assets/img/attn-xprof.png" alt="" loading="lazy" /></figure>
-<p>这里我点击了 Q 投影算子，它使用了一个形状为 [d<sub>model</sub> = 8192, n<sub>heads</sub> = 32, d<sub>qkv</sub> = 256] 的权重矩阵 $$W_Q$$。我们沿注意力头维度采用了 Megatron 分片策略。不妨试着用同样的方法，自己算一算这些算子理论上应该耗时多久。</p>
+<p>这里我点击了 Q 投影算子，它使用了一个形状为 [d<sub>model</sub> = 8192, n<sub>heads</sub> = 32, d<sub>qkv</sub> = 256] 的权重矩阵 \(W_Q\)。我们沿注意力头维度采用了 Megatron 分片策略。不妨试着用同样的方法，自己算一算这些算子理论上应该耗时多久。</p>
 <h3 id="memory-profile内存剖析">Memory Profile（内存剖析）</h3>
 <p>Memory Profile 让你可以一目了然地查看程序显存占用随时间的变化曲线，这对于排查显存溢出（OOM）问题极其有用。在下图中可以看到，大约有 7.5GB 显存分配给了模型参数，同时还有约 8.5GB 的空闲显存。因此我们完全可以在显存里塞下更多内容。</p>
 <figure class="book-figure"><img src="../assets/img/memory-viewer.png" alt="" loading="lazy" /></figure>
@@ -220,7 +220,7 @@ y = jax.jit(multiply)(jnp.ones((<span class="hljs-number">128</span>, <span clas
 <p>作为参考，初始版本大约为 184ms / 层，而优化后的剖析结果可以降到 67ms / 层。完成优化后，试着只盯着性能剖析图，看看你能否纯粹从剖析图中回答以下问题：</p>
 <ul>
 <li>这里采用了什么分片策略？</li>
-<li>批次大小（batch size）、$$d_\text{model}$$ 和 $$d_\text{ff}$$ 分别是多少？</li>
+<li>批次大小（batch size）、\(d_\text{model}\) 和 \(d_\text{ff}\) 分别是多少？</li>
 <li>注意力模块与 MLP 模块各自占据了多大比例的耗时？</li>
 <li>在硬件屋顶线极限下，每个算子理应占据多大比例的耗时？</li>
 </ul>

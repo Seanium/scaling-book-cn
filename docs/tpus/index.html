@@ -82,24 +82,24 @@
 <p>你可以把 TensorCore 简单理解为一台性能极强的矩阵乘法专用机，不过它也包含一些值得留意的其他功能模块。TensorCore 内部有三个关键单元：</p>
 <ul>
 <li>
-<p>**MXU（Matrix Multiply Unit，矩阵乘法单元）**是 TensorCore 的核心。在 TPU7x 上，它借助脉动阵列（Systolic Array）每 <code>4</code> 个时钟周期就能完成一次 <code>bf16[8,256] @ bf16[256,256] -&gt; f32[8,256]</code> 矩阵乘法（详见<a href="#appendix-b-how-does-a-systolic-array-work">附录 B</a>）。</p>
+<p><strong>MXU（Matrix Multiply Unit，矩阵乘法单元）</strong>是 TensorCore 的核心。在 TPU7x 上，它借助脉动阵列（Systolic Array）每 <code>4</code> 个时钟周期就能完成一次 <code>bf16[8,256] @ bf16[256,256] -&gt; f32[8,256]</code> 矩阵乘法（详见<a href="#appendix-b-how-does-a-systolic-array-work">附录 B</a>）。</p>
 <ul>
 <li>在 TPU7x 的 2.2 GHz 主频下，这相当于单个 MXU 提供约 <code>5.8e14</code> bf16 FLOPs/s 的算力。每颗 TPU7x 芯片拥有 2 个 TensorCore，每个 TensorCore 包含 2 个 MXU，因此单颗 TPU7x 芯片的 bf16 总算力约为 <code>2.3e15</code> FLOPs/s。</li>
 <li>TPU 还支持吞吐量更高的低精度矩阵乘法（例如，每颗 TPU7x 芯片可执行高达 <code>4.6e15</code> fp8 OPs/s）。</li>
 </ul>
 </li>
 <li>
-<p>**VPU（Vector Processing Unit，向量处理单元）**负责执行通用的数学运算，例如 ReLU 激活函数，或向量之间的逐元素加法和乘法。归约（Reduction，如求和）操作也在这里完成。<a href="#appendix-a-more-on-tpu-internals">附录 A</a> 提供了更详细的介绍。</p>
+<p><strong>VPU（Vector Processing Unit，向量处理单元）</strong>负责执行通用的数学运算，例如 ReLU 激活函数，或向量之间的逐元素加法和乘法。归约（Reduction，如求和）操作也在这里完成。<a href="#appendix-a-more-on-tpu-internals">附录 A</a> 提供了更详细的介绍。</p>
 </li>
 <li>
-<p>**VMEM（Vector Memory，向量内存）**是位于 TensorCore 内部、紧贴计算单元的片上暂存器（On-chip Scratchpad）。它的容量比 HBM 小得多（例如在 TPU7x 上，每颗芯片拥有 128 MiB VMEM，而 HBM 为 192 GiB），但通往 MXU 的带宽却高得多。VMEM 的作用有点像 CPU 上的 L1/L2 缓存，只不过容量更大，且由程序员显式控制。HBM 中的数据必须先拷贝到 VMEM，TensorCore 才能对其执行计算。</p>
+<p><strong>VMEM（Vector Memory，向量内存）</strong>是位于 TensorCore 内部、紧贴计算单元的片上暂存器（On-chip Scratchpad）。它的容量比 HBM 小得多（例如在 TPU7x 上，每颗芯片拥有 128 MiB VMEM，而 HBM 为 192 GiB），但通往 MXU 的带宽却高得多。VMEM 的作用有点像 CPU 上的 L1/L2 缓存，只不过容量更大，且由程序员显式控制。HBM 中的数据必须先拷贝到 VMEM，TensorCore 才能对其执行计算。</p>
 </li>
 </ul>
 <p><strong>TPU 做矩阵乘法快得惊人。</strong> 这正是它的看家本领，而且它把这件事做到了极致。作为迄今为止最强大的 TPU 之一，<a href="https://cloud.google.com/tpu/docs/tpu7x#system_architecture">TPU7x</a> 的单核 bf16 算力高达 <code>1.15e15</code> FLOPs/s，单芯片高达 <code>2.3e15</code> FLOPs/s。一个由 9216 颗芯片组成的完整 Pod，算力可达 21 bf16 exaFLOPs/s。这是一个<em>极其庞大</em>的数字，堪称世界上最强大的超级计算机之一——而 Google 拥有许多个这样的 Pod。<button type="button" class="fn-ref" data-fn="1" aria-label="注释 1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> TPU 及其脉动阵列之所以能成为如此强大的硬件加速器，是因为矩阵乘法是少数以 $O(n^2)$ 字节的数据量换取 $O(n^3)$ 计算量的算法之一。这使得普通 ALU 很容易陷入算力瓶颈，而不必受限于内存带宽。</span></p>
 <p>上图中还包含 SMEM 和标量单元（Scalar Unit）等其他组件，它们用于控制流处理，我们会在<a href="#appendix-a-more-on-tpu-internals">附录 A</a> 中简要讨论，目前无需深究。另一方面，HBM 非常重要，而且概念上相当直观：</p>
 <ul>
 <li>
-<p>**HBM（High Bandwidth Memory，高带宽显存）**是一块大容量高速显存，用于存放供 TensorCore 使用的张量。HBM 的容量通常在几十到数百 GB 的量级（例如 TPU7x 的 HBM 容量为 <a href="https://cloud.google.com/tpu/docs/tpu7x#system_architecture">192 GiB</a>）。</p>
+<p><strong>HBM（High Bandwidth Memory，高带宽显存）</strong>是一块大容量高速显存，用于存放供 TensorCore 使用的张量。HBM 的容量通常在几十到数百 GB 的量级（例如 TPU7x 的 HBM 容量为 <a href="https://cloud.google.com/tpu/docs/tpu7x#system_architecture">192 GiB</a>）。</p>
 <ul>
 <li>
 <p>当计算需要用到数据时，张量会从 HBM 流式读出，经由 VMEM（见下文）送入 MXU，计算结果再从 VMEM 写回 HBM。</p>
@@ -296,9 +296,9 @@
 </div></details>
 <p><strong>问题 3 [PCIe 场景下的算术强度阈值]：</strong> 假设我们不得不把一个庞大的权重矩阵 $A$（类型为 $\text{bf16}[D, F]$）和一批激活值 $x$（类型为 $\text{bf16}[B, D]$）存放在主机 DRAM 中，并希望将它们相乘。该任务运行在单台主机上，使用挂载其上的单颗 TPU v6e 芯片。你可以假设 $B \ll D$ 且 $F = 4D$（在后续章节中我们会看到为什么这些假设非常合理）。为了在 PCIe 传输下依然保持算力受限（FLOPs-bound），所需的最小批量大小 $B$ 是多少？假设 PCIe 带宽为 <code>1.6e10</code> bytes/s。</p>
 <details class="problem-details"><summary>点击查看解答</summary><div class="details-body"><p><strong>解答：</strong> 我们需要执行 $2BDF$ 次浮点运算，而单颗 TPU v6e 芯片的算力为 <code>9.2e14</code> FLOPs/s，因此计算耗时为 $2BDF / 9.2e14$ 秒。数据搬运方面，我们需要从主机 DRAM 加载 $2DF + 2BD$ 字节，并将 $2BF$ 字节写回主机 DRAM。由于瓶颈在于 PCIe 传输速度，往返 TPU 的数据搬运需要 $2 \cdot (BD + DF + BF) / 1.6e10$ 秒。假设所有权重加载都能与计算完全重叠，为了让计算耗时大于权重加载耗时，我们需要满足 $2BDF / 9.2e14 > 2 \cdot (BD + DF + BF) / 1.6e10$。利用 $B \ll D$ 和 $F = 4D$ 的假设化简，可得</p>
-<p>$$\frac{8BD^2}{9.2 \times 10^{14}} > \frac{8D^2}{1.6 \times 10^{10}}$$</p>
+<p>\[\frac{8BD^2}{9.2 \times 10^{14}} > \frac{8D^2}{1.6 \times 10^{10}}\]</p>
 <p>即</p>
-<p>$$B > \frac{9.2 \times 10^{14}}{1.6 \times 10^{10}} \simeq 57{,}500$$</p>
+<p>\[B > \frac{9.2 \times 10^{14}}{1.6 \times 10^{10}} \simeq 57{,}500\]</p>
 </div></details>
 <p><strong>问题 4 [通用矩阵乘法延迟分析]：</strong> 假设我们要将一个形状为 <code>int8[16384, 4096]</code> 的权重矩阵与一个形状为 <code>int8[B, 4096]</code> 的激活值矩阵相乘，其中 $B$ 为未知的批量大小。我们先从单颗 TPU v5e 芯片入手。</p>
 <ol>
@@ -306,7 +306,7 @@
 <li>如果我们改为直接在 VMEM 中运行这一运算，作为 $B$ 的函数它又需要多长时间？</li>
 </ol>
 <details class="problem-details"><summary>点击查看解答</summary><div class="details-body"><p><strong>解答：</strong> (1) 我们需要执行的总操作数为 $2 \cdot 4096 \cdot 16384 \cdot B = 1.3 \times 10^{8} \cdot B$。因此计算耗时为 $T_{\text{math}} = (1.3 \times 10^{8} \cdot B) / 3.94 \times 10^{14}$ 秒。数据搬运方面，我们需要从 HBM 向 VMEM 加载 $16384 \cdot 4096 + 4096 \cdot B$ 字节，并将 $16384 \cdot B$ 字节从 VMEM 写回 HBM，因此通信耗时为 $T_{\text{comms}} = (6.7 \times 10^{7} + 2 \times 10^{4} \cdot B) / 8.2 \times 10^{11}$ 秒。假设通信与计算尽可能完全重叠，整个矩阵乘法的总耗时大约为</p>
-<p>$$\max\{T_{\text{math}}, T_{\text{comms}}\} = \max\left\{\frac{1.3 \times 10^{8} \cdot B}{3.94 \times 10^{14}}, \frac{6.7 \times 10^{7} + 2 \times 10^{4} \cdot B}{8.2 \times 10^{11}}\right\}$$</p>
+<p>\[\max\{T_{\text{math}}, T_{\text{comms}}\} = \max\left\{\frac{1.3 \times 10^{8} \cdot B}{3.94 \times 10^{14}}, \frac{6.7 \times 10^{7} + 2 \times 10^{4} \cdot B}{8.2 \times 10^{11}}\right\}\]</p>
 <p>当 $\frac{6.7 \times 10^{7} + 2 \times 10^{4} \cdot B}{8.2 \times 10^{11}} < \frac{1.3 \times 10^{8} \cdot B}{3.94 \times 10^{14}}$，即等价于 $B > 267$ 时，运算进入算力受限（FLOPs-bound）区间。这个数值比我们在<a href="../roofline">第 1 节</a>中推导的 240 略大一些，因为这里我们完整计入了 $D$ 和 $F$ 带来的输入/输出访存影响。</p>
 <p>(2) 如果改为从 VMEM 加载，假设 VMEM 到 MXU 的带宽是 HBM $\leftrightarrow$ VMEM 带宽的 22 倍，那么数据加载公式中的分母会从 <code>8.2e11</code> 提升至 <code>1.80e13</code>，由此算得临界批量大小为 $B > 11$。请注意，在实际运行中，我们无法将全部 VMEM 带宽都专用于加载权重矩阵，因此实际临界值会更接近 20。</p>
 </div></details>
@@ -337,7 +337,7 @@
 <p><strong>HBM $\rightarrow$ MXU 加载</strong>：为了完成最终的矩阵乘法，我们需要将这 <code>16e9</code> 字节连同 bf16[8, 128 * 1024] 数组（另加 2 MB，可忽略不计）一起通过 HBM 带宽加载进 MXU，耗时为 <code>16e9 / 8.2e11 = 20ms</code>。</p>
 </li>
 <li>
-<p><strong>FLOPs 计算</strong>：总共需要执行 $$2 \cdot 8 \cdot 128 \cdot 1024 \cdot 128 \cdot 1024 = 2.7 \times 10^{11}$$ 次浮点运算；由于单颗芯片的 bf16 算力为 <code>1.97e14</code> FLOPs/s，计算耗时仅为 1.4 ms。</p>
+<p><strong>FLOPs 计算</strong>：总共需要执行 \(2 \cdot 8 \cdot 128 \cdot 1024 \cdot 128 \cdot 1024 = 2.7 \times 10^{11}\) 次浮点运算；由于单颗芯片的 bf16 算力为 <code>1.97e14</code> FLOPs/s，计算耗时仅为 1.4 ms。</p>
 </li>
 </ol>
 <p>总耗时的上界是上述各项时间之和；不过由于 TPU 通常能够将这些操作重叠执行，我们可以把它看作一个由最慢环节决定瓶颈的流水线问题。在这一假设下，总耗时至少为 167 ms，考虑到实际重叠并非完美，最终时间很可能更接近 200 ms。</p>
@@ -349,7 +349,7 @@
 <h3 id="vpu">VPU</h3>
 <p>VPU 是 TPU 的向量算术核心。它由一个二维 SIMD 向量引擎（即 <strong>VPU</strong> 本体，负责执行如 <code>vadd</code> 向量加法、<code>vmax</code> 逐元素取最大值等算术指令）和一组为 VPU 与 MXU 存放数据的向量寄存器（<strong>VREGs</strong>）组成。</p>
 <p><strong>VREGs：</strong> 每个 TPU7x 核心配备 64 个 32 位 VREG（TPU v4 为 32 个），单个核心的 VREG 总容量约为 <code>64 * 8 * 128 * 4 = 256kB</code>（整颗芯片由于有两个核心，总容量翻倍）。TPU7x 每个时钟周期最多可以从 VMEM 读取 3 个寄存器并向 VMEM 写入 2 个寄存器，但总读写操作上限为 4 次，因此组合方式只能是“3 读 + 1 写”或“2 读 + 2 写”。</p>
-<p>对于以 float32 为输入的程序，VREG 中的每个 32 位字（Word）恰好存放一个 float32 元素。而在处理更低精度的数据类型时，多个元素可以被**打包（Packed）**进同一个 32 位字中，从而更高效地利用 VMEM 和 VREG；某些指令也要求其操作数必须以这种打包格式存放。</p>
+<p>对于以 float32 为输入的程序，VREG 中的每个 32 位字（Word）恰好存放一个 float32 元素。而在处理更低精度的数据类型时，多个元素可以被<strong>打包（Packed）</strong>进同一个 32 位字中，从而更高效地利用 VMEM 和 VREG；某些指令也要求其操作数必须以这种打包格式存放。</p>
 <p><strong>VPU：</strong> VPU 是一个形状为 <code>(8, 128)</code> 的二维向量算术单元，其中大小为 128 的维度称为通道轴（Lane Axis），大小为 8 的维度称为子通道轴（Sublane Axis）。在 TPU7x 上，每个 <code>(lane, sublane)</code> 位置都包含 4 个彼此独立的标准浮点 ALU。VPU 的每个 ALU 都能在单个周期内发射大多数算术指令（例如 <code>vadd</code> 向量加法），指令延迟为 2 个周期；也就是说，在 TPU7x 上，每个周期可同时对 VREG 中的 4 对 f32 数值执行加法运算。一条典型的 VPU 指令形如 <code>{v2 = vadd.8x128.f32 v0, v1}</code>，其中 <code>v0</code> 和 <code>v1</code> 为输入 VREG，<code>v2</code> 为输出 VREG。所有代际 TPU 的 ALU 均支持一系列逐元素整数、按位和逻辑运算；此外，TPU v6e 和 TPU7x 还支持直接对打包后的 bfloat16 VREG 执行逐元素算术运算。</p>
 <p>所有通道（Lane）和子通道（Sublane）每个周期都以纯粹的 SIMD 方式执行同一条指令流，但每个 ALU 可以执行不同的操作。因此，我们可以在单个周期内同时处理 1 条 <code>vadd</code> 和 1 条 <code>vsub</code>，每条指令各自读取两个完整的 VREG 并将结果写入第三个 VREG。</p>
 <p><strong>随堂小测 [计算 VPU 吞吐量]：</strong> 根据上述信息，计算一颗 TPU7x 的 VPU 每秒能执行多少次向量浮点运算（FLOPs/s）。已知 TPU7x 的主频约为 2.2 GHz。</p>

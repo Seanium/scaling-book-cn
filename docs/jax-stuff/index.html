@@ -73,7 +73,7 @@
 
       <article class="prose">
         <blockquote>
-<p><strong>本章导读</strong>：前面各章从屋顶线与通信原语的角度建立了分布式计算的理论框架，本章则把这些理论真正落到 <strong>JAX 工程代码</strong>上。你将系统掌握 JAX 多设备并行的三大范式——<strong>自动分片（Auto）</strong>、<strong>显式分片（Explicit）<strong>与</strong>手动分片（<code>shard_map</code>）</strong>，理解 <code>Mesh</code>、<code>NamedSharding</code> 与 <code>PartitionSpec</code> 如何将逻辑张量映射到物理芯片网格，并通过一个完整的**集合矩阵乘法（Collective Matmul）**实战案例，亲眼看到手写通信与计算重叠（overlap）如何把原本阻塞的 AllGather 彻底隐藏、大幅逼近无分片基线性能。</p>
+<p><strong>本章导读</strong>：前面各章从屋顶线与通信原语的角度建立了分布式计算的理论框架，本章则把这些理论真正落到 <strong>JAX 工程代码</strong>上。你将系统掌握 JAX 多设备并行的三大范式——<strong>自动分片（Auto）</strong>、<strong>显式分片（Explicit）</strong>与<strong>手动分片（<code>shard_map</code>）</strong>，理解 <code>Mesh</code>、<code>NamedSharding</code> 与 <code>PartitionSpec</code> 如何将逻辑张量映射到物理芯片网格，并通过一个完整的<strong>集合矩阵乘法（Collective Matmul）</strong>实战案例，亲眼看到手写通信与计算重叠（overlap）如何把原本阻塞的 AllGather 彻底隐藏、大幅逼近无分片基线性能。</p>
 </blockquote>
 <h2 id="jax-中的并行机制是如何工作的">JAX 中的并行机制是如何工作的？</h2>
 <p>在多设备编程（multi-device programming）方面，JAX 支持三种主流理念（schools of thought）：</p>
@@ -476,10 +476,10 @@ np.testing.assert_array_equal(y1, y2)
 <p><strong>问题 3：</strong> 正文中的集合矩阵乘法示例与真实的大语言模型（LLM）高度相关。现在让我们对它加以改造，构建出完整的 Transformer 模块。</p>
 <ol>
 <li>
-<p>作为热身练习，先实现一个 AllReduce 集合矩阵乘法，即 A[B<sub>X</sub>, D<sub>Y</sub>] *<sub>D</sub> W[D<sub>Y</sub>, F] -&gt; Out[B<sub>X</sub>, F]。注意输出仅沿 X 轴分片，沿 Y 轴是复制的（replicated）。前文已经讨论过朴素算法——先做本地矩阵乘法再接一次 AllReduce。请尝试写出一个让通信与计算重叠的“集合”版本。<em>提示：沿输出维进行分块（tile），并可以直接使用 <code>jax.lax.psum</code>（即 AllReduce）。</em> <em>注意：受限于 XLA 对此类模式的处理方式，最终速度未必真的比基线更快。</em></p>
+<p>作为热身练习，先实现一个 AllReduce 集合矩阵乘法，即 A[B<sub>X</sub>, D<sub>Y</sub>] &lt;em&gt;<sub>D</sub> W[D<sub>Y</sub>, F] -&gt; Out[B<sub>X</sub>, F]。注意输出仅沿 X 轴分片，沿 Y 轴是复制的（replicated）。前文已经讨论过朴素算法——先做本地矩阵乘法再接一次 AllReduce。请尝试写出一个让通信与计算重叠的“集合”版本。</em>提示：沿输出维进行分块（tile），并可以直接使用 <code>jax.lax.psum</code>（即 AllReduce）。* <em>注意：受限于 XLA 对此类模式的处理方式，最终速度未必真的比基线更快。</em></p>
 </li>
 <li>
-<p>与上述 AllReduce 集合矩阵乘法相对应的是 ReduceScatter 集合矩阵乘法，即 Tmp[B<sub>X</sub>, F<sub>Y</sub>] *<sub>F</sub> W2[F<sub>Y</sub>, D] -&gt; Out[B<sub>X</sub>, D<sub>Y</sub>]。它对应 Transformer 中的下投影（down-projection）矩阵。请在 JAX 中实现一个通信与计算重叠的集合版本，并注意只传输必要的最小数据量。<em>提示：尝试在累加结果的同时对中间结果做环置换（permute）。</em></p>
+<p>与上述 AllReduce 集合矩阵乘法相对应的是 ReduceScatter 集合矩阵乘法，即 Tmp[B<sub>X</sub>, F<sub>Y</sub>] &lt;em&gt;<sub>F</sub> W2[F<sub>Y</sub>, D] -&gt; Out[B<sub>X</sub>, D<sub>Y</sub>]。它对应 Transformer 中的下投影（down-projection）矩阵。请在 JAX 中实现一个通信与计算重叠的集合版本，并注意只传输必要的最小数据量。</em>提示：尝试在累加结果的同时对中间结果做环置换（permute）。*</p>
 </li>
 <li>
 <p>将正文中的 AllGather 集合矩阵乘法与第（2）问的 ReduceScatter 集合矩阵乘法拼接起来，构建一个端到端且通信与计算重叠的 Transformer 块：In[B<sub>X</sub>, D<sub>Y</sub>] *<sub>D</sub> W<sub>in</sub>[D, F<sub>Y</sub>] *<sub>F</sub> W<sub>out</sub>[F<sub>Y</sub>, D] -&gt; Out[B<sub>X</sub>, D<sub>Y</sub>]。<button type="button" class="fn-ref" data-fn="4" aria-label="注释 4">[4]</button><span class="fn-inline" id="fn-inline-4" hidden><strong>[注 4]</strong> 与前文一样，由于此处省略了中间的非线性激活函数，我们并不能先合并计算 $W_{in} \cdot W_{out}$。</span> 与纯 <code>jax.jit</code> 实现相比，它快了多少？</p>

@@ -118,7 +118,7 @@ _styles: >
 - [**How to Optimize a CUDA Matmul Kernel for cuBLAS-like Performance: a Worklog**](https://siboehm.com/articles/22/CUDA-MMM)：虽然面向的是 GPU 和 CUDA，但这仍是一篇极为出色的博客，完整记录了如何一步步优化 CUDA 矩阵乘法（Matmul）内核直至逼近 cuBLAS 性能的过程。它也是深入理解 TPU 与 GPU 差异的绝佳读物。
 - [**Distributed arrays and automatic parallelization**](https://jax.readthedocs.io/en/latest/notebooks/Distributed_arrays_and_automatic_parallelization.html)：一份非常清晰的 JAX 并行化 API 指南，非常适合用来动手实践我们在本书中讨论过的各种并行思想。
 - [**Rafi Witten's High Performance LLMs 2024 Class**](https://github.com/rwitten/HighPerfLLMs2024)：我们的前同事 Rafi 开设了一门精彩的 TPU 性能工程课程，全部幻灯片都已开源在 GitHub 上，其中不少专题比本书讲得更加深入。
-- [**\[2211.05102\] Efficiently Scaling Transformer Inference**](https://arxiv.org/abs/2211.05102)：一篇详尽阐述 Transformer 推理数学原理的经典论文，也是本书许多内容的灵感来源。
+- [**&#91;2211.05102&#93; Efficiently Scaling Transformer Inference**](https://arxiv.org/abs/2211.05102)：一篇详尽阐述 Transformer 推理数学原理的经典论文，也是本书许多内容的灵感来源。
 - [**Huggingface Ultra-Scale Playbook**](https://huggingface.co/spaces/nanotron/ultrascale-playbook)：堪称本书的“GPU 姊妹篇”，更深入地探讨了 PyTorch 在训练阶段如何实现各类并行技术与显存节省（Memory-Saving）技巧。
 - [**Transformer Inference Arithmetic**](https://kipp.ly/transformer-inference-arithmetic/)：一篇与本书核心思路高度契合的博客，配有非常精美的图解，系统梳理了 Transformer 推理的算术开销。
 - [**Stanford CS336 Slides and Videos**](https://stanford-cs336.github.io/spring2025/index.html#coursework)：斯坦福大学一门极佳的课程，涵盖了 LLM 训练与推理服务（Serving）的众多细节，并配有非常实用的编程作业——其中 Assignment 1 和 Assignment 2 与本书尤为相关。

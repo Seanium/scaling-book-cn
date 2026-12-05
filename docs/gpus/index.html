@@ -95,7 +95,7 @@
 </ul>
 </li>
 </ul>
-<p><strong>CUDA Core 比 TPU 的 VPU 更加灵活：</strong> GPU 的 CUDA Core（自 V100 起）采用的是所谓的 SIMT（<em>Single Instruction Multiple Threads</em>，单指令多线程）编程模型，而非 TPU 的 SIMD（<em>Single Instruction Multiple Data</em>，单指令多数据）模型。与 TPU VPU 中的 ALU 一样，同一个子分区内的 CUDA Core 在每个周期必须执行相同的操作（例如，如果一个核心在做两个浮点数相加，那么该子分区内其他所有 CUDA Core 也必须执行加法）。但与 VPU 不同的是，每个 CUDA Core（在 CUDA 编程模型中称为一个“线程 / thread”）都拥有自己独立的指令指针，可以<em>独立编程</em>。当同一个 warp 中的两个线程被指令要求执行不同分支的操作时，硬件实际上会<em>两个分支都执行</em>，并将不需要执行当前分支的核心掩码屏蔽（Mask out）掉。</p>
+<p><strong>CUDA Core 比 TPU 的 VPU 更加灵活：</strong> GPU 的 CUDA Core（自 V100 起）采用的是所谓的 SIMT（<em>Single Instruction Multiple Threads<em>，单指令多线程）编程模型，而非 TPU 的 SIMD（</em>Single Instruction Multiple Data<em>，单指令多数据）模型。与 TPU VPU 中的 ALU 一样，同一个子分区内的 CUDA Core 在每个周期必须执行相同的操作（例如，如果一个核心在做两个浮点数相加，那么该子分区内其他所有 CUDA Core 也必须执行加法）。但与 VPU 不同的是，每个 CUDA Core（在 CUDA 编程模型中称为一个“线程 / thread”）都拥有自己独立的指令指针，可以</em>独立编程<em>。当同一个 warp 中的两个线程被指令要求执行不同分支的操作时，硬件实际上会</em>两个分支都执行</em>，并将不需要执行当前分支的核心掩码屏蔽（Mask out）掉。</p>
 <figure class="book-figure"><img src="../assets/gpu/warp-divergence.png" alt="图：一组线程中发生 Warp 分支发散（Warp Divergence）的示例（来源）。空白区域表示至少有一部分物理 CUDA Core 处于停顿（Stall）状态。" loading="lazy" /><figcaption><b>图：</b>一组线程中发生 Warp 分支发散（Warp Divergence）的示例（<a href='https://images.nvidia.com/content/volta-architecture/pdf/volta-architecture-whitepaper.pdf'>来源</a>）。空白区域表示至少有一部分物理 CUDA Core 处于停顿（Stall）状态。</figcaption></figure>
 <p>这种设计实现了线程级别的灵活编程，但代价是一旦 warp 频繁发散，性能就会悄无声息地大幅退化。此外，线程在访存模式上也更加灵活：VPU 只能对连续内存块进行操作，而 CUDA Core 可以访问共享寄存器中的单个浮点数并维护每个线程各自的状态。</p>
 <p><strong>CUDA Core 的调度机制也更加灵活：</strong> SM 的运行方式有点像多线程 CPU，它可以同时“调度”很多个程序（即 <strong>warp</strong>，每个 SM 最多可驻留 64 个），但在每个时钟周期里，每个 <em>Warp 调度器</em> 实际上只执行其中一个程序。<button type="button" class="fn-ref" data-fn="8" aria-label="注释 8">[8]</button><span class="fn-inline" id="fn-inline-8" hidden><strong>[注 8]</strong> 调度并常驻在给定 SM 上的 warp 称为“驻留 warp（resident warps）”。</span> Warp 调度器会自动在活跃的 warp 之间切换，从而隐藏内存加载等 I/O 操作的延迟。相比之下，TPU 通常是单线程顺序执行的。</p>
@@ -359,7 +359,7 @@
 <p><strong>问题 7 [估算 H100 向量加法耗时]：</strong> 利用上述数据，计算在单颗 H100 上将两个 <code>fp32[N]</code> 向量相加理论上需要多长时间。请分别计算 $T_\text{math}$ 和 $T_\text{comms}$，并求出该操作的算术强度。如果手头有机器，不妨在 PyTorch 或 JAX 中分别实测 <code>N = 1024</code> 和 <code>N = 1024 * 1024 * 1024</code> 的耗时，看看与理论值对比如何？</p>
 <details class="problem-details"><summary>点击查看解答</summary><div class="details-body"><p><strong>解答：</strong> 首先，两个 <code>fp32[N]</code> 向量相加需要执行 $N$ 次 FLOPs，同时需要加载 <code>4 * N * 2</code> 字节并写回 <code>4 * N</code> 字节，总访存量为 <code>3 * 4 * N = 12N</code> 字节。计算两者的比值，算术强度为 <code>总 FLOPs / 总字节数 = N / 12N = 1 / 12</code>，低得惨不忍睹。</p>
 <p>如前所算，不计 FMA 时加速频率下的向量算力约为 33.5 TFLOPs/s——而且这仅在所有 CUDA Core 全部打满时成立。当 <code>N = 1024</code> 时，最多只能用到 1024 个 CUDA Core（即 8 个 SM），如果处于算力受限区间耗时会明显更长（大约慢 16 倍）。此外 H100 的显存带宽为 3.35e12 字节/秒，因此向量运算的峰值硬件算术强度为 <code>33.5e12 / 3.35e12 = 10</code>。<button type="button" class="fn-ref" data-fn="13" aria-label="注释 13">[13]</button><span class="fn-inline" id="fn-inline-13" hidden><strong>[注 13]</strong> 值得注意的是，这一比值在近几代 GPU 上几乎保持恒定：H100 是 33.5 / 3.5，B200 是 80 / 8。背后的确切原因尚不清楚，但这是一个很有意思的观察。</span> 显然这个操作会严重受限于显存带宽（Comms-Bound）。因此总耗时就是：</p>
-<p>$$T = \max(T_\text{comms}, T_\text{math}) = \frac{12 \cdot N}{\text{3.35e12}} = \frac{N}{\text{2.8e11}}$$</p>
+<p>\[T = \max(T_\text{comms}, T_\text{math}) = \frac{12 \cdot N}{\text{3.35e12}} = \frac{N}{\text{2.8e11}}\]</p>
 <p>对于 <code>N = 65,536</code>，理论值约为 0.23 us。实践中在 JAX 里测得大约 1.5 us，这完全正常，因为如此小的规模下系统会极度受限于内核启动等固定延迟（Latency-Bound）。而对于 <code>N = 1024 * 1024 * 1024</code>，屋顶线理论下界约为 3.84 ms，实测约为 4.1 ms，拟合得非常漂亮！</p>
 </div></details>
 <h2 id="networking">GPU 网络互联</h2>
@@ -533,7 +533,7 @@
 <p>GPU 可以执行与 TPU 完全相同的集合通信操作（Collectives）：ReduceScatter、AllGather、AllReduce 和 AllToAll。但与 TPU 不同的是，这些操作在 GPU 上的工作方式和代价会取决于它们是在节点内部（经由 NVLink）还是跨节点（经由 InfiniBand）执行。NVIDIA 在 <a href="https://developer.nvidia.com/nvshmem">NVSHMEM</a> 和 <a href="https://developer.nvidia.com/nccl">NCCL</a>（读作 “nickel”）库中实现了这些集合通信原语，其中 NCCL 已在<a href="https://github.com/NVIDIA/nccl">这里</a>开源。尽管 NCCL 会根据延迟要求和网络拓扑动态选用多种不同算法实现（详见<a href="https://github.com/NVIDIA/nccl/issues/1415#issuecomment-2310650081">讨论</a>），但从下文开始，我们将围绕交换式树状网络上的理论最优模型展开分析。</p>
 <h3 id="节点内集合通信">节点内集合通信</h3>
 <p><strong>AllGather 或 ReduceScatter：</strong> 在节点内部执行 AllGather 或 ReduceScatter 时，你可以像在 TPU 上一样沿一个逻辑环（Ring）执行，每一跳都跑满单 GPU 到 GPU 的全部带宽。只需将节点内的 GPU 任意排成一个环，然后沿环以满带宽传递数据分片即可。<button type="button" class="fn-ref" data-fn="18" aria-label="注释 18">[18]</button><span class="fn-inline" id="fn-inline-18" hidden><strong>[注 18]</strong> 你也可以等价地理解为：每颗 GPU 将其大小为 $\text{bytes} / N$ 的分片分别发送给其余 $N - 1$ 颗 GPU，总通信字节数为 $(N - 1) * N * \text{bytes} / N$，得到的结果完全相同。</span> 每一跳的耗时为 $T_\text{hop} = \text{bytes} / (N * \text{GPU egress bandwidth})$，因此总通信时间为：</p>
-<p>$$T_\text{AG or RS comms} = \frac{\text{bytes} \cdot (N - 1)}{N \cdot \text{GPU egress bandwidth}} \rightarrow \frac{\text{bytes}}{\text{GPU egress bandwidth}}$$</p>
+<p>\[T_\text{AG or RS comms} = \frac{\text{bytes} \cdot (N - 1)}{N \cdot \text{GPU egress bandwidth}} \rightarrow \frac{\text{bytes}}{\text{GPU egress bandwidth}}\]</p>
 <p>你会发现这与 TPU 上的公式完全一致。至于 AllReduce，照例可以拆成一次 ReduceScatter 加一次 AllGather，代价为上述的 2 倍。</p>
 <figure class="book-figure"><img src="../assets/gpu/all-gather.gif" alt="图：带宽最优的一维环形（1D Ring）AllGather 算法。对于总计 $B$ 字节的数据，该算法通过顶层交换机发送 $X - 1$ 次、每次发送 $B / X$ 字节。" loading="lazy" /><figcaption><b>图：</b>带宽最优的一维环形（1D Ring）AllGather 算法。对于总计 $B$ 字节的数据，该算法通过顶层交换机发送 $X - 1$ 次、每次发送 $B / X$ 字节。</figcaption></figure>
 <p>如果你更关心通信延迟（例如待通信的张量非常小），可以改用树形归约（Tree Reduction）：先两两一组归约，再四人一组，再八人一组，总跳数从 $N - 1$ 降至 $\log(N)$，而总传输数据量与带宽理论下界仍然相同。</p>
@@ -542,9 +542,9 @@
 <details class="problem-details"><summary>点击查看解答</summary><div class="details-body"><p><strong>解答：</strong> 数组总大小为 $2 \cdot B \cdot F$ 字节，单向出向带宽为 450e9 字节/秒。粗略耗时为 $T_\text{comms} = (2 \cdot B \cdot F) / \text{450e9}$，更精确地说是 $(2 \cdot B \cdot F \cdot (8 - 1)) / (8 \cdot \text{450e9})$。代入题目数值，粗略结果为 $(2 \cdot 1024 \cdot 16384) / \text{450e9} = \text{75 us}$，精确结果则为 $\text{65 us}$。</p>
 </div></details>
 <p><strong>AllToAll：</strong> 节点内的 GPU 彼此全互联，这使得 AllToAll 变得……非常简单：每颗 GPU 直接把数据发给目标 GPU 就行了。在节点内部，对于总大小为 $B$ 字节的数据，每颗 GPU 持有 $B / N$ 字节，并向其余 $N - 1$ 颗目标 GPU 各发送 $B / N^2$ 字节，因此总通信耗时为：</p>
-<p>$$T_\text{AllToAll comms} = \frac{B \cdot (N - 1)}{W \cdot N^2} \approx \frac{B}{W \cdot N}$$</p>
+<p>\[T_\text{AllToAll comms} = \frac{B \cdot (N - 1)}{W \cdot N^2} \approx \frac{B}{W \cdot N}\]</p>
 <p>对比一下 TPU：TPU 上 1D 环面 AllToAll 的代价是 $B / (4W)$。因此在单个 8 卡节点内，GPU 获得了 2 倍的理论加速（$B / 4W$ 对比 $B / 8W$）。</p>
-<p>对于混合专家（Mixture of Experts，MoE）模型，我们经常需要执行<em>稀疏或不规则（Sparse / Ragged）AllToAll</em>：我们保证在输出维度上，$N$ 个分片中最多只有 $k$ 个是非零的，即 $T_\text{AllToAll} \rightarrow K[B, N]$ 且沿该轴最多只有 $k$ 个非零项。这样通信开销按 $k / N$ 的比例缩减，总计约为 $\min(k / N, 1) \cdot B / (W \cdot N)$。在 MoE 中，每个 token 往往近似独立随机地挑选专家，因此有一定概率落到同一分片从而实际命中的不同分片数少于 $k$，给出近似代价 $(N-1)/N \cdot \min(k/N, 1) \cdot B / (W \cdot N)$。<button type="button" class="fn-ref" data-fn="19" aria-label="注释 19">[19]</button><span class="fn-inline" id="fn-inline-19" hidden><strong>[注 19]</strong> 真实代价实际上是 $$(1 - \left(\frac{Z - 1}{Z}\right)^K) \cdot \frac{Z - 1}{Z}$$ 即掷 $K$ 次 $Z$ 面骰子所得不同面数的期望比例，但它与前面给出的近似值非常接近。详见附录。</span></p>
+<p>对于混合专家（Mixture of Experts，MoE）模型，我们经常需要执行<em>稀疏或不规则（Sparse / Ragged）AllToAll</em>：我们保证在输出维度上，$N$ 个分片中最多只有 $k$ 个是非零的，即 $T_\text{AllToAll} \rightarrow K[B, N]$ 且沿该轴最多只有 $k$ 个非零项。这样通信开销按 $k / N$ 的比例缩减，总计约为 $\min(k / N, 1) \cdot B / (W \cdot N)$。在 MoE 中，每个 token 往往近似独立随机地挑选专家，因此有一定概率落到同一分片从而实际命中的不同分片数少于 $k$，给出近似代价 $(N-1)/N \cdot \min(k/N, 1) \cdot B / (W \cdot N)$。<button type="button" class="fn-ref" data-fn="19" aria-label="注释 19">[19]</button><span class="fn-inline" id="fn-inline-19" hidden><strong>[注 19]</strong> 真实代价实际上是 \((1 - \left(\frac{Z - 1}{Z}\right)^K) \cdot \frac{Z - 1}{Z}\) 即掷 $K$ 次 $Z$ 面骰子所得不同面数的期望比例，但它与前面给出的近似值非常接近。详见附录。</span></p>
 <p><b style="color: #c55404ff;">随堂测验 2 [AllToAll 耗时]：</b> 在一个单向带宽为 450 GB/s 的 8×H100 节点上，执行 AllToAll<sub>X-&gt;N</sub>(bf16[B<sub>X</sub>, N]) 需要多长时间？如果我们已知 8 个条目中只有 4 个非零，耗时又会如何变化？</p>
 <details class="problem-details"><summary>点击查看解答</summary><div class="details-body"><p><strong>解答：</strong> 注意这里 $B$ 是数组的 batch 维度，因此数组总字节数为 $V = 2 \cdot B \cdot N$。由上文公式可知，在稠密（Dense）情况下，通信耗时为 $V \cdot (N-1) / (W \cdot N^2)$，约等于 $V / (W \cdot N)$。如果我们已知只有 $\frac{1}{2}$ 的条目是非填充有效数据，那么实际发送量减半，耗时变为 $V \cdot (k/N) / (W \cdot N) = V / (2 \cdot W \cdot N)$，大致只有稠密情况的一半。</p>
 </div></details>
@@ -556,7 +556,7 @@
 <p><strong>网络内归约（In-Network Reductions）：</strong> 从 Hopper 架构开始，NVIDIA 交换机支持名为 <a href="https://developer.nvidia.com/blog/advancing-performance-with-nvidia-sharp-in-network-computing/">SHARP（Scalable Hierarchical Aggregation and Reduction Protocol，可扩展分层聚合与归约协议）</a> 的技术，实现了“网络内归约”。这意味着<em>网络交换机本身</em>可以直接执行加法等归约运算，并将归约结果多播（MultiCast）给多颗目标 GPU：</p>
 <figure class="book-figure"><img src="../assets/gpu/sharp-algorithm.png" alt="图：不启用 SHARP 时，AllReduce 的理论开销是 2 倍，因为数据必须两次经过每颗 GPU。而在实践中（基于 NCCL 2.27.5），启用 SHARP 带来的加速大约只有 30%。" loading="lazy" /><figcaption><b>图：</b>不启用 SHARP 时，AllReduce 的理论开销是 2 倍，因为数据必须两次经过每颗 GPU。而在实践中（基于 NCCL 2.27.5），启用 SHARP 带来的加速大约只有 30%。</figcaption></figure>
 <p>从理论上讲，SHARP 几乎将 AllReduce 的开销减半：每颗 GPU 只需把数据发往顶层交换机，由交换机直接完成归约并将结果广播回各颗 GPU，无需从每颗 GPU 出向发送两遍，同时也降低了网络延迟。</p>
-<p>$$T_\text{SHARP AR comms} = \frac{\text{bytes}}{\text{GPU egress bandwidth}}$$</p>
+<p>\[T_\text{SHARP AR comms} = \frac{\text{bytes}}{\text{GPU egress bandwidth}}\]</p>
 <p>请注意，这个公式是<strong>精确成立</strong>的，并没有 $(N-1)/N$ 的折扣因子。原因在于：每颗 GPU 首先出向发送 $B \cdot (N - 1) / N$ 字节，随后接收其本地分片的部分归约结果（入向 $B / N$），在本地完成残余归约后再出向发送 $B / N$ 字节，最后接收完全归约好的其余分片（入向 $B \cdot (N - 1) / N$），合计正好入向与出向各传输 $B$ 字节。</p>
 <p>然而在实践中，开启 SHARP 后的带宽提升大约只有 30%，远不如理论预测的 75%（注：相对于无 SHARP 的 $(N-1)/N$ 因子，2× 带宽的理论净增益约 75%）。这使得有效集合通信带宽只提升到了大约 480 GB/s，远远谈不上翻倍。</p>
 <figure class="book-figure"><img src="../assets/gpu/sharp-all-reduce-cost.png" alt="图：节点内开启与关闭 NVIDIA SHARP 时的 AllReduce 算法带宽（Algo BW）实测对比。峰值吞吐提升约为 30%，而理论上算法层面本应实现接近 75% 的提升。" loading="lazy" /><figcaption><b>图：</b>节点内开启与关闭 NVIDIA SHARP 时的 AllReduce 算法带宽（Algo BW）实测对比。峰值吞吐提升约为 30%，而理论上算法层面本应实现接近 75% 的提升。</figcaption></figure>
@@ -564,11 +564,11 @@
 <h3 id="跨节点集合通信">跨节点集合通信</h3>
 <p>当我们跨出单个节点进入集群尺度时，通信代价的分析会变得更微妙一些。在树状网络上执行归约时，你可以想象一个自底向上的过程：先在节点内部完成归约，再上升到 Leaf 层，最后到 Spine 层，每一层都运行常规的集合通信算法。对于 AllReduce 而言，这种分层方式能大幅减少总通信量——在节点内完成归约之后，每个节点只需向 Leaf 层上传 $B$ 字节，而不是 $B * N$ 字节。</p>
 <p><strong>跨节点通信的代价有多大？</strong> 在一阶近似下，由于横向扩展网络具有满对分带宽，<em>无论底层树形归约的具体实现细节如何</em>，执行一次 AllGather 或 ReduceScatter 的耗时大致等于缓冲区的总字节数除以<strong>节点出向带宽</strong>（在 H100 上为 400 GB/s）：</p>
-<p>$$T_\text{AG or RS comms} = \frac{\text{bytes}}{W_\text{node egress}} \underset{H100}{=} \frac{\text{bytes}}{\text{400e9}}$$</p>
+<p>\[T_\text{AG or RS comms} = \frac{\text{bytes}}{W_\text{node egress}} \underset{H100}{=} \frac{\text{bytes}}{\text{400e9}}\]</p>
 <p>其中 $W_\text{node egress}$ 在上述 H100 网络中通常为 400 GB/s（即每个节点出向的 8 条 400 Gbps IB 链路）。最直观的理解方式是想象在<em>集群中的全部节点</em>之间做一次环形归约：得益于胖树拓扑，我们总能在任意相邻节点间凑出满额的 $W_\text{node egress}$ 带宽，从而构造出一条涵盖所有节点的满带宽逻辑环来执行常规归约。节点内部的归约（几乎）永远不会成为瓶颈，因为它拥有更高的带宽和更低的延迟；不过严格来说，总耗时由两者中的较慢者决定：</p>
-<p>$$T_\text{total} = \max(T_\text{comms at node}, T_\text{comms in scale-out network}) = \max\left[\frac{\text{bytes}}{W_\text{GPU egress}}, \frac{\text{bytes}}{W_\text{node egress}}\right]$$</p>
+<p>\[T_\text{total} = \max(T_\text{comms at node}, T_\text{comms in scale-out network}) = \max\left[\frac{\text{bytes}}{W_\text{GPU egress}}, \frac{\text{bytes}}{W_\text{node egress}}\right]\]</p>
 <details class="problem-details"><summary>点击查看更精确的推导过程</summary><div class="details-body"><p>更精确地说，我们实际上是在网络的每一层各自执行一次环形归约，且各层之间大都可以流水线重叠，因此总耗时为：</p>
-<p>$$T_\text{AG or RS comms} = \text{bytes} \cdot max_\text{depth i}\left[\frac{D_i - 1}{D_i \cdot W_\text{link i}}\right]$$</p>
+<p>\[T_\text{AG or RS comms} = \text{bytes} \cdot max_\text{depth i}\left[\frac{D_i - 1}{D_i \cdot W_\text{link i}}\right]\]</p>
 <p>其中 $D_i$ 是第 $i$ 层的度数（Degree，即第 $i$ 层每个父节点下的子节点数量），$W_\text{link i}$ 是连接每个子节点到第 $i$ 层的链路带宽。</p>
 <p>利用这个公式，我们可以算出给定拓扑下的有效 AllGather/AllReduce 带宽为 $\min_{\text{depth } i}(D_i * W_\text{link i} / (D_i - 1))$。针对上述 1024 卡 H100 SuperPod：</p>
 <ul>
@@ -579,7 +579,7 @@
 <p>因此，整体的 AG 或 RS 有效带宽为 <code>min(514 GB/s, 413 GB/s, 17.1 TB/s) = 413 GB/s</code>，瓶颈落在 Leaf 层；也就是说，实际耗时 $T_\text{AG or RS comms} = B / \text{413 GB/s}$，哪怕在最高层级上也拥有约 413 GB/s 的有效归约带宽。如果开启了 SHARP 来做 AllReduce，由于没有 $(N - 1) / N$ 因子，等效带宽会略低一点（约 400 GB/s）。无论如何，450 GB/s 与 400 GB/s 作为工程近似值都已经足够准确。</p>
 </div></details>
 <p><strong>其他集合通信原语：</strong> 除非启用 SHARP，否则跨节点 AllReduce 的开销依然是上述的 2 倍（NVIDIA 同样提供支持 SHARP 的 IB 交换机，不过并非所有云厂商都部署了该特性）。而 <strong>AllToAll</strong> 一旦跨出节点，情况就会剧烈恶化——因为它不像 AllReduce 那样具有“可分层聚合”的性质。如果我们想在每颗 GPU 与所有其他 GPU 之间互发数据，就无法通过节点内归约来削减出向流量，而必须把所有跨节点数据都挤过节点出口。这意味着，如果一个 $N$ 路 AllToAll 跨越了 $M = N / 8$ 个节点，其通信耗时为：</p>
-<p>$$T_\text{AllToAll comms} = \frac{B \cdot (M - 1)}{M^2 \cdot W_\text{node egress}} \approx \frac{B}{M \cdot W_\text{node egress}}$$</p>
+<p>\[T_\text{AllToAll comms} = \frac{B \cdot (M - 1)}{M^2 \cdot W_\text{node egress}} \approx \frac{B}{M \cdot W_\text{node egress}}\]</p>
 <p>折算到单颗 GPU 上，有效带宽实际上只有 50 GB/s 而非 400 GB/s。仅仅是从单个 H100 节点内部扩展到跨越 2 个节点，AllToAll 耗时就会从 $B / (8 * \text{450e9})$ 恶化到 $B / (2 \cdot \text{400e9})$——性能骤降超过 4 倍！</p>
 <p>下表汇总了 1024 卡 DGX H100 SuperPod 各层级的架构参数与集合通信带宽：</p>
 <div class="table-wrap"><table>
@@ -623,18 +623,18 @@
 <p>这里我们用“集合通信带宽（Collective Bandwidth）”来表示单颗 GPU（节点内）或单个节点（跨节点）的有效出向带宽。从定义上看，它也等于 $\text{对分带宽} * 2 / N$（其中 $N$ 为该层级单元数）。</p>
 <p class="takeaway"><strong>核心要点：</strong>跨越节点层级后，对 $B$ 字节执行 AllGather 或 ReduceScatter 的耗时约为 $B / W_\text{node egress}$（在 H100 DGX SuperPod 上为 $B / \text{400e9}$）；除非开启 SHARP，AllReduce 代价为其 2 倍。整个横向扩展网络采用胖树拓扑，旨在保证任意节点对之间拥有恒定的满对分带宽。</p>
 <p><strong>当数组同时沿另一条轴分片时的归约开销：</strong> 考虑下面这种归约操作的代价：</p>
-<p>$$\text{AllReduce}_X(A[I_Y, J]\ \{ U_X \})$$</p>
+<p>\[\text{AllReduce}_X(A[I_Y, J]\ \{ U_X \})\]</p>
 <p>这里我们沿轴 $X$ 执行 AllReduce，而待归约数组本身已经沿另一条轴 $Y$ 做了分片。在 TPU 上，这类操作的总通信开销相比未分片情况会直接降低为原来的 $1 / Y$，因为每个轴分片需要发送的数据量只有原来的 $1 / Y$。但在 GPU 上，开销取决于哪条轴是“内层轴（Inner Axis）”（即先放进节点内还是跨节点），以及内层轴是否跨越了多个节点。假设 $Y$ 是内层轴，数组总大小为 $\text{bytes}$ 字节，那么总耗时确实会随 $Y$ 缩小，但<strong>跨节点部分只有在 $Y$ 跨越多个节点时才会真正加速</strong>：</p>
-<p>$$T_\text{comms at node} = \frac{\text{bytes}}{W_\text{GPU egress}} \cdot \frac{1}{\min(Y, D_\text{node})}$$</p>
-<p>$$T_\text{comms in scale-out network} = \frac{\text{bytes}}{W_\text{node egress}} \cdot \frac{D_\text{node}}{\max(D_\text{node}, Y)}$$</p>
-<p>$$T_\text{total} = \max(T_\text{comms at node}, T_\text{comms in scale-out network})$$</p>
+<p>\[T_\text{comms at node} = \frac{\text{bytes}}{W_\text{GPU egress}} \cdot \frac{1}{\min(Y, D_\text{node})}\]</p>
+<p>\[T_\text{comms in scale-out network} = \frac{\text{bytes}}{W_\text{node egress}} \cdot \frac{D_\text{node}}{\max(D_\text{node}, Y)}\]</p>
+<p>\[T_\text{total} = \max(T_\text{comms at node}, T_\text{comms in scale-out network})\]</p>
 <p>其中 $N$ 为总 GPU 数量，$D_\text{node}$ 依然是单个节点内的 GPU 数量（即节点的度数）。不难看出：如果 $Y \le D_\text{node}$，我们在节点内部获得了加速，但由于横向扩展网络仍是瓶颈，整体耗时通常并不会缩短；而一旦 $Y > D_\text{node}$，随着 $Y$ 跨越的节点数增加，整体通信速度就会按跨越节点数成比例提升。</p>
 <p>如果要精确刻画环形归约，对于树状网络上的 $\text{AllGather}_X(A_Y \{ U_X \})$（假设 $Y$ 为内层轴），一般性公式为：</p>
-<p>$$T_\text{AR or RS comms} = \text{bytes} \cdot \max_{\text{depth } i}\left[\frac{D_i - 1}{D_i \cdot \max(Y, S_{i-1}) \cdot W_{\text{link } i}}\right]$$</p>
+<p>\[T_\text{AR or RS comms} = \text{bytes} \cdot \max_{\text{depth } i}\left[\frac{D_i - 1}{D_i \cdot \max(Y, S_{i-1}) \cdot W_{\text{link } i}}\right]\]</p>
 <p>其中 $S_i$ 是树中第 $i$ 层以下各子节点的规模之积（$M * N * \dots$）。这个公式本质上表达的是：内层轴跨越的 GPU 或节点越多，外层归约可同时调动的并行链路总带宽就越大——但前提是必须跨出对应层级的子单元边界。</p>
 <p><strong>随堂测验 3 [沿双轴分片]：</strong> 假设我们要在单个 SU（256 颗芯片）上执行 $\text{AllGather}_X(\text{bf16}[D_X, F_Y])$，其中 $Y$ 是内层轴。该操作的耗时作为 $D$、$F$ 和 $Y$ 的函数是多少？</p>
 <details class="problem-details"><summary>点击查看解答</summary><div class="details-body"><p><strong>解答：</strong> 我们可以分两种情况讨论：$Y \le 8$ 与 $Y > 8$。当 $Y \le 8$ 时，瓶颈依然卡在 Leaf 交换机（每个节点仍需为整个 $F$ 维度的全部 $Y$ 个分片汇总出向），因此耗时与通常一样，为 $T_\text{comms} = 2 * D * F * (32 - 1) / (32 * \text{400e9})$。而当 $Y > 8$ 时，由上述公式可得近似耗时为：</p>
-<p>$$T_\text{comms} = \frac{2 \cdot D \cdot F \cdot 256}{Y \cdot \text{12.8e12}} = \frac{2DF}{Y \cdot \text{50GB/s}}$$</p>
+<p>\[T_\text{comms} = \frac{2 \cdot D \cdot F \cdot 256}{Y \cdot \text{12.8e12}} = \frac{2DF}{Y \cdot \text{50GB/s}}\]</p>
 <p>取 <code>D = 8192</code>、<code>F = 32,768</code>，绘图如下：</p>
 <figure class="book-figure"><img src="../assets/gpu/sharded-all-gather-cost.png" alt="图：随着内层轴 $Y$ 跨越越来越多节点，分片 AllGather 的理论通信耗时变化曲线。" loading="lazy" /><figcaption><b>图：</b>随着内层轴 $Y$ 跨越越来越多节点，分片 AllGather 的理论通信耗时变化曲线。</figcaption></figure>
 <p>请注意，当我们恰好做 8 路模型并行（$Y = 8$）时，虽然把节点内归约的开销降低了 8 倍，但跨节点的总耗时却纹丝不动——也就是说，节点内 8 路分片虽然没有增加额外负担，但也并未帮我们提升外层集合通信的总带宽。</p>
@@ -674,7 +674,7 @@
 </div></details>
 <h2 id="gpu-上-llm-扩展的屋顶线模型">GPU 上 LLM 扩展的屋顶线模型</h2>
 <p>现在终于到了前面所有铺垫汇聚的高潮：理解大语言模型（LLM）在 GPU 集群上扩展的性能屋顶线（Roofline）。本节与<a href="../training">第 5 部分：TPU 训练并行化</a>互为姊妹篇。与那章一样，我们的目标是对比不同并行策略下的计算时间 $T_\text{math}$ 与通信时间 $T_\text{comms}$，并精准定位何时出现 $T_\text{comms} > T_\text{math}$。同样，我们聚焦于核心的 MLP 模块：</p>
-<p>$$\text{MLP}(x) \equiv x[B, D] *_D W_\text{in}[D, F] \cdot_F W_\text{out}[F, D]$$</p>
+<p>\[\text{MLP}(x) \equiv x[B, D] *_D W_\text{in}[D, F] \cdot_F W_\text{out}[F, D]\]</p>
 <p>其中 $B$ 是<strong>以 token 计数的全局 batch size</strong>（即 $B = \text{batch size} \cdot \text{sequence length}$）。</p>
 <p>为了方便查阅，我们再次列出前文汇总的 GPU 与节点级有效出向带宽表：</p>
 <div class="table-wrap"><table>
@@ -708,13 +708,13 @@
 </tbody>
 </table></div>
 <p><strong>说明：</strong> 单 GPU 出向带宽与节点出向带宽共同决定了 LLM 的通信屋顶线。下文我们将统一用 $W_\text{collective}$ 表示集合通信有效带宽——具体取单 GPU 带宽还是节点带宽，取决于该并行轴落在节点内部还是跨越了节点边界。</p>
-<p>接下来，让我们仿照 TPU 章节的分析框架，依次考察**数据并行（Data Parallelism）、张量并行（Tensor Parallelism）、专家并行（Expert Parallelism）、流水线并行（Pipeline Parallelism）**及其组合的计算-通信屋顶线。本节余下部分的具体数值计算将以 H100 为例；GB200 NVL72 的屋顶线公式完全相同，只是由于节点出向带宽暴增，有时瓶颈反而会转移到节点内部。</p>
+<p>接下来，让我们仿照 TPU 章节的分析框架，依次考察<strong>数据并行（Data Parallelism）、张量并行（Tensor Parallelism）、专家并行（Expert Parallelism）、流水线并行（Pipeline Parallelism）</strong>及其组合的计算-通信屋顶线。本节余下部分的具体数值计算将以 H100 为例；GB200 NVL72 的屋顶线公式完全相同，只是由于节点出向带宽暴增，有时瓶颈反而会转移到节点内部。</p>
 <h3 id="数据并行">数据并行</h3>
 <p>如前所述，纯数据并行（DP）与 ZeRO / FSDP 分片在反向传播中分别涉及梯度 AllReduce 或权重的 AllGather + 梯度 ReduceScatter。在不启用网络内归约的前提下，两者通信总量相同。因此，对于沿大小为 $X$ 的轴做纯数据并行或 FSDP，每层反向传播的计算与通信时间分别为：</p>
-<p>$$T_\text{math} = \frac{2 \cdot 2 \cdot 2 \cdot BDF}{X \cdot C}$$</p>
-<p>$$T_\text{comms} = \frac{2 \cdot 2 \cdot 2 \cdot DF}{W_\text{collective}}$$</p>
+<p>\[T_\text{math} = \frac{2 \cdot 2 \cdot 2 \cdot BDF}{X \cdot C}\]</p>
+<p>\[T_\text{comms} = \frac{2 \cdot 2 \cdot 2 \cdot DF}{W_\text{collective}}\]</p>
 <p>因此，要保持算力受限（$T_\text{math} > T_\text{comms}$），必须满足 $B / (XC) > 1 / W_\text{collective}$，即：</p>
-<p>$$\frac{B}{X} > \frac{C}{W_\text{collective}}$$</p>
+<p>\[\frac{B}{X} > \frac{C}{W_\text{collective}}\]</p>
 <p>其中 $W_\text{collective}$ 视分片范围落在节点内还是跨节点，分别取单 GPU 出向带宽或节点出向带宽。代入 H100 参数可得：</p>
 <ul>
 <li><strong>在单节点内部：</strong> 每颗 GPU 的 <strong>token</strong> 局部 batch size 需满足 $> \text{990e12} / \text{450e9} = 2200$。</li>
@@ -723,37 +723,37 @@
 <p>这个门槛比 TPU 高了不少——在 TPU 上三轴全开时临界值仅为 850 tokens/芯片。举几个真实案例：LLaMA-3 在 16,000 颗 H100 上训练，如果只用数据并行，全局 batch size 至少需要达到 40M tokens（而他们实际使用的是 16M）。DeepSeek-V3 在 2048 颗 H800 上训练，由于 H800 的 NVLink 带宽被削减至 300 GB/s（而非 H100 的 450 GB/s），纯数据并行在单节点层面就需要 $\text{990e12} / \text{300e9} = 3300$ tokens/GPU，换算到 2048 卡约为 6.7M tokens（而他们实际早期使用 4M 左右，稳态另见后文）。</p>
 <p>如果开启网络内归约（SHARP）并使用纯数据并行，理论上 AllReduce 带宽翻倍，上述两个阈值可以减半。但正如我们前文看到的，实测增益更接近 30%，勉强只够抵消实际系统难以跑满标称带宽的损耗。更何况，超大模型训练中极少能直接用纯数据并行，因此这项加成在实践中基本无关痛痒。</p>
 <p><strong>MoE 模型：</strong> 对于混合专家（MoE）模型，假设共有 $E$ 个专家、每个 token 激活 $k$ 个专家，此时计算与通信公式变为：</p>
-<p>$$T_\text{math} = \frac{2 \cdot 2 \cdot 2 \cdot k \cdot BDF}{X \cdot C}$$</p>
-<p>$$T_\text{comms} = \frac{2 \cdot 2 \cdot 2 \cdot EDF}{W_\text{collective}}$$</p>
+<p>\[T_\text{math} = \frac{2 \cdot 2 \cdot 2 \cdot k \cdot BDF}{X \cdot C}\]</p>
+<p>\[T_\text{comms} = \frac{2 \cdot 2 \cdot 2 \cdot EDF}{W_\text{collective}}\]</p>
 <p>这使得保持算力受限所需的单卡 token batch size 暴涨了 $E / k$ 倍：</p>
-<p>$$\frac{B}{X} > \frac{E}{k} \frac{C}{W_\text{collective}}$$</p>
+<p>\[\frac{B}{X} > \frac{E}{k} \frac{C}{W_\text{collective}}\]</p>
 <p>例如，对于开源的新 OpenAI OSS 模型（$k = 4$，$E = 128$），跨节点临界 batch size 会飙升至 <code>32 * 2475 = 79,200</code> tokens/GPU——这是一个高得近乎荒谬的数字。</p>
 <p><strong>当 $X$ 很小时会发生什么？</strong> 如果我们只做极小路数的跨节点数据并行（例如仅 2 节点数据并行），我们可以享受到 $(X - 1) / X$ 精确因子的红利：</p>
-<p>$$T_\text{math} = \frac{2 \cdot 2 \cdot 2 \cdot BDF}{N * C}$$</p>
-<p>$$T_\text{comms} = \frac{2 \cdot 2 \cdot 2 \cdot DF \cdot (X-1)}{X \cdot W_\text{collective}}$$</p>
+<p>\[T_\text{math} = \frac{2 \cdot 2 \cdot 2 \cdot BDF}{N * C}\]</p>
+<p>\[T_\text{comms} = \frac{2 \cdot 2 \cdot 2 \cdot DF \cdot (X-1)}{X \cdot W_\text{collective}}\]</p>
 <p>其中 $X$ 为节点数，$N = 8 \cdot X$ 为总 GPU 数。对于稠密模型，临界条件变为 $B / N > \alpha \cdot (X - 1) / X$——当 $X = 2$ 时即 $B / N > 1237$，直接减半！正因如此，你在实际超大集群配置中会频繁见到 2 路数据并行。</p>
 <p class="takeaway"><strong>核心要点：</strong>在理想通信重叠和算力利用率假设下，H100 或 B200 上运行数据并行或 ZeRO/FSDP 分片需要每 GPU 约 2500 tokens 的局部 batch size 才能进入算力受限区间。对于 MoE 模型，这一阈值会按总参数量与激活参数量之比 $E / k$ 成倍放大。而当数据并行路数很小时（如 2 路），临界 batch size 会明显下降。</p>
 <h3 id="张量并行">张量并行</h3>
 <p>张量并行（Tensor Parallelism，TP）需要在前向传播中对激活值执行一次 AllGather 和一次 ReduceScatter（反向亦然），并将它们与 MLP 的矩阵乘法计算重叠起来。也就是说，在前向传播中：</p>
-<p>$$T_\text{math} = \frac{2\cdot 2 \cdot BDF}{Y \cdot C}$$</p>
-<p>$$T_\text{comms} = \frac{2\cdot 2 \cdot BD}{W_\text{collective}}$$</p>
+<p>\[T_\text{math} = \frac{2\cdot 2 \cdot BDF}{Y \cdot C}\]</p>
+<p>\[T_\text{comms} = \frac{2\cdot 2 \cdot BD}{W_\text{collective}}\]</p>
 <p>要使计算能够盖住通信（$T_\text{math} > T_\text{comms}$），必须满足：</p>
-<p>$$Y < \frac{F \cdot W_\text{collective}}{C}$$</p>
+<p>\[Y < \frac{F \cdot W_\text{collective}}{C}\]</p>
 <p>在单节点内部，这给出 $Y < F / 2200$；跨越节点后，则收紧为 $Y < F / 2475$。对于像 LLaMA-3 这样 $F = 28000$ 的模型，理论上限大约是 11 路 TP（向下取整到节点规模就是 8 路，正好填满一个 8 卡节点）。与数据并行类似，如果我们恰好跨越 2 个节点（16 路 TP），由于跨节点有 $(2-1)/2$ 带来的额外 2 倍有效带宽红利，条件放宽为 $F > 2475 \cdot (Y - 8)$（注：由 2 节点精准因子与总卡数折算），理论上最多可支持到约 19 路模型并行，因此在工程上通常最多做到 16 路（2 节点）张量并行。</p>
 <p class="takeaway"><strong>核心要点：</strong>对于前馈隐藏维度为 $F$ 的模型，沿大小为 $Y$ 的轴做张量并行会在 $Y > F / 2475$ 时陷入通信受限，这在实践中通常把 TP 限制在单节点内部（8 路），最多扩展到 2 个节点（16 路）。</p>
 <h3 id="专家并行">专家并行</h3>
 <p>如前所述，混合专家（MoE）模型的总权重规模是激活参数的 $E / k$ 倍，这让数据并行变得异常艰难。为了缓解这一矛盾，我们可以沿专家维度切分权重，即 <code>W_in[E_Z, D, F]</code>。相应地，每个 MLP 模块需要引入两次 AllToAll 通信，将每个 token 的激活值路由发送给对应的专家（以及计算完成后发回原位）。</p>
 <p>结合前文对跨节点稀疏 AllToAll 的分析，当专家并行轴 $Z$ 跨越多个节点时，执行 $\text{AllToAll}_{Z \to k}([B, D, k])$ 的通信量近似按 $(Z - 8)/Z \cdot \min(8 \cdot k / Z, 1)$ 缩放，因此纯专家并行（EP）的计算与通信耗时为：</p>
-<p>$$T_\text{math} = \frac{4 \cdot B \cdot k \cdot D \cdot F}{Z \cdot C}$$</p>
-<p>$$T_\text{comms} = \frac{4 \cdot B \cdot D \cdot (Z-8)}{W \cdot Z} \cdot \min\left(\frac{8 \cdot k}{Z}, 1\right)$$</p>
+<p>\[T_\text{math} = \frac{4 \cdot B \cdot k \cdot D \cdot F}{Z \cdot C}\]</p>
+<p>\[T_\text{comms} = \frac{4 \cdot B \cdot D \cdot (Z-8)}{W \cdot Z} \cdot \min\left(\frac{8 \cdot k}{Z}, 1\right)\]</p>
 <p>令 $T_\text{math} > T_\text{comms}$ 并记 $\alpha = C / W$，我们会得到两种可行区间：要么 $k > Z / 8$ 且 $F > \alpha \cdot (Z - 8) / k$；要么 $Z \gg k$ 且 $F > 8 \cdot \alpha$。这清晰地勾勒出专家并行能够落地的两大工作域：一种是小规模专家并行（约 1–2 个节点）搭配较小的 $F$；另一种则是拥有足够大的 $F$（超过 $8\alpha$），此时 $Z$ 可以扩展到任意大（直至 $E$ 路全专家并行）！</p>
 <p>这两种模式在工业界都真实存在：要么采用受限的跨节点小范围专家并行（例如 DeepSeek-V3，它的单专家 $F$ 很小，因此严格限制了每个 token 跨节点路由的范围），要么选用大 $F$ 的 MoE 架构，从而得以在大规模跨节点上将 EP 与 TP 并用。</p>
 <p class="takeaway"><strong>核心要点：</strong>若 $F < 8 * C / W_\text{node}$，专家并行通常只能跨越 1–2 个节点，通信代价与 TP 相近（略低）；而一旦 $F > 8 * C / W_\text{node}$，我们便可以以相对很低的通信开销实施大规模跨节点专家并行（最高可达 $E$ 路）。</p>
 <h3 id="流水线并行">流水线并行</h3>
 <p>流水线并行（Pipeline Parallelism，PP）将模型的不同层切分到不同节点上，其通信开销极低——因为我们只需每隔若干层将一小批（Microbatch）激活值点对点传递给下一个阶段。历史上流水线并行一直饱受“流水线气泡（Pipeline Bubbles）”困扰，但随着新型零气泡流水线（Zero-Bubble Pipelining）调度算法的成熟，气泡通常已经可以被大幅消除。</p>
 <p>流水线并行的总通信开销微乎其微：设有 $N_\text{MB}$ 个微批次（Microbatches）和 $N_\text{stages}$ 个流水线阶段，每一跳的通信时间为 $T_\text{comms per hop} = 2 \cdot B \cdot D / (W \cdot N_\text{MB})$，沿关键路径共有 $N_\text{MB} + N_\text{stages} - 2$ 跳，因此：</p>
-<p>$$T_\text{total PP comms} = \frac{2BD}{W \cdot N_\text{MB}} \cdot (N_\text{MB} + N_\text{stages} - 2)$$</p>
-<p>$$T_\text{per-layer comms} \approx 1.5 \cdot \frac{2BD}{W \cdot N_\text{layers}}$$</p>
+<p>\[T_\text{total PP comms} = \frac{2BD}{W \cdot N_\text{MB}} \cdot (N_\text{MB} + N_\text{stages} - 2)\]</p>
+<p>\[T_\text{per-layer comms} \approx 1.5 \cdot \frac{2BD}{W \cdot N_\text{layers}}\]</p>
 <p>由于分母上除以了总层数 $N_\text{layers}$，这个开销比前述任何一种并行方式都要小几个数量级。换言之，单从通信量的角度看，流水线并行几乎是“免费的”。那为什么我们不干脆全都用流水线并行呢？主要有以下三个原因：</p>
 <p>(1) <strong>代码复杂度高：</strong> 流水线并行不像其他并行方式那样能自然融入自动并行框架（如 XLA 的 GSPMD）。为了掩盖流水线气泡，它必须引入微批次（Microbatching），从根本上改变程序结构；而定制化的零气泡流水线调度更是把前向与反向传播交错编排得极其复杂，令这一问题雪上加霜。</p>
 <p>(2) <strong>流水线并行与数据并行 / FSDP 难以兼容：</strong> 不轻易使用流水线并行的最大原因，或许是它与 FSDP 及数据并行格格不入。尤其是 ZeRO-3 权重分片在流水线下几乎行不通，因为它迫使你在<strong>每一个</strong>微批次上都重新 AllGather 权重，而单个微批次仅包含 $B / N_\text{microbatches}$ 个 token，根本不足以摊销权重 AllGather 的通信开销。此外，在反向传播阶段，<em>直到最后一个微批次流过某个阶段之后，我们才能对该阶段的梯度执行 AllReduce 或 ReduceScatter，这就留下了大段无法被计算掩盖的裸露通信时间。</em></p>
@@ -881,7 +881,7 @@
 
       </article>
 
-      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1">GPU 的 Tensor Core 是 SM 内部负责矩阵乘法的子单元，而 TPU 的 TensorCore 则是包含 MXU、VPU 及其他组件的顶层大单元。</li><li id="fn-2">NVIDIA 对这一整体并没有一个特别贴切的名称，所以我们只能在几个都不算完美的叫法中选一个相对最好的。严格来说，Warp 调度器主要是向一组 CUDA Core 派发任务的单元，但我们在这里用它同时指代控制单元以及受其控制的那一组核心。</li><li id="fn-3">尽管各个 SM 在逻辑上相互独立，但由于它们共享一块容量有限的 L2 缓存，为了榨干峰值性能，它们往往仍然被迫协同运行。</li><li id="fn-4">较新的 GPU 支持 FMA（Fused Multiply-Add，融合乘加）指令，技术上每个周期可以完成两次浮点运算（2 FLOPs），NVIDIA 毫不客气地利用这一事实把官方宣传的算力规格直接翻了一倍。</li><li id="fn-5">历史上在 Tensor Core 诞生之前，CUDA Core 就是 GPU 的绝对主力，主要用于图形渲染，包括射线-三角形求交和着色（Shading）。在今天的消费级游戏显卡上，它们依然承担着大部分渲染工作，而 Tensor Core 则用于超分辨率采样（DLSS），使 GPU 能够以更低分辨率渲染画面（像素更少 = 计算量更小），再通过机器学习放大。</li><li id="fn-6">NVIDIA 并未公开太多 Tensor Core 的硬件微架构细节，因此这里更多是合理推算而非确凿事实——当然这也不涉及 Tensor Core 的具体电路实现方式。我们已知 V100 每个 TC 每周期可执行 256 FLOPs，A100 为 512，H100 为 1024；虽然 B200 的细节尚未公开，但很可能是约 2048 FLOPs/TC/cycle，因为 <code>2250e12 / (148 * 4 * 1.86e9)</code> 大约等于 2048。更多细节在<a href='https://forums.developer.nvidia.com/t/how-to-calculate-the-tensor-core-fp16-performance-of-h100/244727'>这里</a>得到了证实。</li><li id="fn-7">在 Ampere 架构中，Tensor Core 可以由单个 warp 供数；到了 Hopper 需要整个 SM（warpgroup）供数；而在 Blackwell 中则需要 2 个 SM 协同供数。Blackwell 上的单条矩阵乘法指令规模也已经大到操作数（特别是累加器）无法放进寄存器堆或 SMEM，因此 Blackwell 专门新增了 TMEM 来解决这一问题。</li><li id="fn-8">调度并常驻在给定 SM 上的 warp 称为“驻留 warp（resident warps）”。</li><li id="fn-9">严格来说，L2 缓存在物理上被一分为二，因此在 H100 上每半数 SM 直接访问各自的 25 MB。两半 L2 之间有一条互联总线相连，但带宽较低。</li><li id="fn-10">L2 缓存由所有 SM 共享这一事实，实际上迫使程序员依然必须让各个 SM 以高度协调的方式协同工作，尽管从原理上讲它们是彼此独立的单元。</li><li id="fn-11">虽然 NVIDIA 推出了 B100 这一代产品，但只短暂生产和销售过，据称是由于设计缺陷导致其难以接近宣称的规格运行——在散热和功耗限制下，它很难在不降频节流（Throttling）的情况下跑到峰值 FLOPs。</li><li id="fn-12">在深度学习热潮之前，GPU（Graphics Processing Units，图形处理器）干的就是本职工作——图形渲染，主要用于电子游戏。电子游戏用数百万个微小三角形来构建三维物体，游戏引擎需要将这些三角形渲染（或“光栅化 / Rasterize”）成二维图像，并以每秒 30–60 次的频率显示在屏幕上（这个频率称为帧率）。光栅化需要将这些三角形投影到摄像机坐标系中，并每秒数十亿次地计算哪些三角形覆盖了哪些像素。可想而知这非常昂贵，而这还仅仅是开始——接下来你还要把穿过同一条射线的多个半透明三角形颜色混合起来，给每个像素着色。GPU 正是为了极速执行这类操作而设计的，并着眼于高度通用性：你必须同时运行许多不同的 GPU 工作负载（称为“着色器 / Shaders”），且没有任何单一运算占据绝对主导。因此，面向消费级图形渲染的 GPU 虽然也能做矩阵乘法，但这并不是它的首要职责。</li><li id="fn-13">值得注意的是，这一比值在近几代 GPU 上几乎保持恒定：H100 是 33.5 / 3.5，B200 是 80 / 8。背后的确切原因尚不清楚，但这是一个很有意思的观察。</li><li id="fn-14">“节点（Node）”一词存在多义性，可以指两件事：一是 NVLink 域（NVLink domain），即通过 NVLink 全互联的一组 GPU；二是连接到同一台 CPU 宿主机（Host）的一组 GPU。在 B200 之前这两者通常重合，但在 GB200 NVL72 中，一个 NVLink 域包含 72 颗 GPU，而每台宿主机仍只连接 4/8 颗 GPU（原文写 8 颗）。本章中我们使用“节点”来指代 NVLink 域，不过这一叫法在业内尚有争议。</li><li id="fn-15">有人曾向我把 NVLink 形容为“超级魔改版 PCIe”——延迟极低、协议开销很小，但设计初衷并非面向超大规模扩展或容错；而 InfiniBand 则更接近以太网，面向规模更大、可能出现丢包的网络环境。</li><li id="fn-16">这里的全双工指双向各自拥有 25 GB/s 的带宽，且两个方向相互独立。你总共可以在一条链路上同时收发 50 GB/s，但单方向最高为 25 GB/s。</li><li id="fn-17">例如，Meta 训练 LLaMA-3 所用的数据中心网络就与这里的参考架构截然不同——它采用的是以太网、三层交换架构，且顶层交换机存在收敛比（Oversubscribed，即非满对分带宽）。</li><li id="fn-18">你也可以等价地理解为：每颗 GPU 将其大小为 $\text{bytes} / N$ 的分片分别发送给其余 $N - 1$ 颗 GPU，总通信字节数为 $(N - 1) * N * \text{bytes} / N$，得到的结果完全相同。</li><li id="fn-19">真实代价实际上是 $$(1 - \left(\frac{Z - 1}{Z}\right)^K) \cdot \frac{Z - 1}{Z}$$ 即掷 $K$ 次 $Z$ 面骰子所得不同面数的期望比例，但它与前面给出的近似值非常接近。详见附录。</li></ol></section>
+      <section class="endnotes-section" id="footnotes"><h2>本节注释（Footnotes）</h2><ol><li id="fn-1">GPU 的 Tensor Core 是 SM 内部负责矩阵乘法的子单元，而 TPU 的 TensorCore 则是包含 MXU、VPU 及其他组件的顶层大单元。</li><li id="fn-2">NVIDIA 对这一整体并没有一个特别贴切的名称，所以我们只能在几个都不算完美的叫法中选一个相对最好的。严格来说，Warp 调度器主要是向一组 CUDA Core 派发任务的单元，但我们在这里用它同时指代控制单元以及受其控制的那一组核心。</li><li id="fn-3">尽管各个 SM 在逻辑上相互独立，但由于它们共享一块容量有限的 L2 缓存，为了榨干峰值性能，它们往往仍然被迫协同运行。</li><li id="fn-4">较新的 GPU 支持 FMA（Fused Multiply-Add，融合乘加）指令，技术上每个周期可以完成两次浮点运算（2 FLOPs），NVIDIA 毫不客气地利用这一事实把官方宣传的算力规格直接翻了一倍。</li><li id="fn-5">历史上在 Tensor Core 诞生之前，CUDA Core 就是 GPU 的绝对主力，主要用于图形渲染，包括射线-三角形求交和着色（Shading）。在今天的消费级游戏显卡上，它们依然承担着大部分渲染工作，而 Tensor Core 则用于超分辨率采样（DLSS），使 GPU 能够以更低分辨率渲染画面（像素更少 = 计算量更小），再通过机器学习放大。</li><li id="fn-6">NVIDIA 并未公开太多 Tensor Core 的硬件微架构细节，因此这里更多是合理推算而非确凿事实——当然这也不涉及 Tensor Core 的具体电路实现方式。我们已知 V100 每个 TC 每周期可执行 256 FLOPs，A100 为 512，H100 为 1024；虽然 B200 的细节尚未公开，但很可能是约 2048 FLOPs/TC/cycle，因为 <code>2250e12 / (148 * 4 * 1.86e9)</code> 大约等于 2048。更多细节在<a href='https://forums.developer.nvidia.com/t/how-to-calculate-the-tensor-core-fp16-performance-of-h100/244727'>这里</a>得到了证实。</li><li id="fn-7">在 Ampere 架构中，Tensor Core 可以由单个 warp 供数；到了 Hopper 需要整个 SM（warpgroup）供数；而在 Blackwell 中则需要 2 个 SM 协同供数。Blackwell 上的单条矩阵乘法指令规模也已经大到操作数（特别是累加器）无法放进寄存器堆或 SMEM，因此 Blackwell 专门新增了 TMEM 来解决这一问题。</li><li id="fn-8">调度并常驻在给定 SM 上的 warp 称为“驻留 warp（resident warps）”。</li><li id="fn-9">严格来说，L2 缓存在物理上被一分为二，因此在 H100 上每半数 SM 直接访问各自的 25 MB。两半 L2 之间有一条互联总线相连，但带宽较低。</li><li id="fn-10">L2 缓存由所有 SM 共享这一事实，实际上迫使程序员依然必须让各个 SM 以高度协调的方式协同工作，尽管从原理上讲它们是彼此独立的单元。</li><li id="fn-11">虽然 NVIDIA 推出了 B100 这一代产品，但只短暂生产和销售过，据称是由于设计缺陷导致其难以接近宣称的规格运行——在散热和功耗限制下，它很难在不降频节流（Throttling）的情况下跑到峰值 FLOPs。</li><li id="fn-12">在深度学习热潮之前，GPU（Graphics Processing Units，图形处理器）干的就是本职工作——图形渲染，主要用于电子游戏。电子游戏用数百万个微小三角形来构建三维物体，游戏引擎需要将这些三角形渲染（或“光栅化 / Rasterize”）成二维图像，并以每秒 30–60 次的频率显示在屏幕上（这个频率称为帧率）。光栅化需要将这些三角形投影到摄像机坐标系中，并每秒数十亿次地计算哪些三角形覆盖了哪些像素。可想而知这非常昂贵，而这还仅仅是开始——接下来你还要把穿过同一条射线的多个半透明三角形颜色混合起来，给每个像素着色。GPU 正是为了极速执行这类操作而设计的，并着眼于高度通用性：你必须同时运行许多不同的 GPU 工作负载（称为“着色器 / Shaders”），且没有任何单一运算占据绝对主导。因此，面向消费级图形渲染的 GPU 虽然也能做矩阵乘法，但这并不是它的首要职责。</li><li id="fn-13">值得注意的是，这一比值在近几代 GPU 上几乎保持恒定：H100 是 33.5 / 3.5，B200 是 80 / 8。背后的确切原因尚不清楚，但这是一个很有意思的观察。</li><li id="fn-14">“节点（Node）”一词存在多义性，可以指两件事：一是 NVLink 域（NVLink domain），即通过 NVLink 全互联的一组 GPU；二是连接到同一台 CPU 宿主机（Host）的一组 GPU。在 B200 之前这两者通常重合，但在 GB200 NVL72 中，一个 NVLink 域包含 72 颗 GPU，而每台宿主机仍只连接 4/8 颗 GPU（原文写 8 颗）。本章中我们使用“节点”来指代 NVLink 域，不过这一叫法在业内尚有争议。</li><li id="fn-15">有人曾向我把 NVLink 形容为“超级魔改版 PCIe”——延迟极低、协议开销很小，但设计初衷并非面向超大规模扩展或容错；而 InfiniBand 则更接近以太网，面向规模更大、可能出现丢包的网络环境。</li><li id="fn-16">这里的全双工指双向各自拥有 25 GB/s 的带宽，且两个方向相互独立。你总共可以在一条链路上同时收发 50 GB/s，但单方向最高为 25 GB/s。</li><li id="fn-17">例如，Meta 训练 LLaMA-3 所用的数据中心网络就与这里的参考架构截然不同——它采用的是以太网、三层交换架构，且顶层交换机存在收敛比（Oversubscribed，即非满对分带宽）。</li><li id="fn-18">你也可以等价地理解为：每颗 GPU 将其大小为 $\text{bytes} / N$ 的分片分别发送给其余 $N - 1$ 颗 GPU，总通信字节数为 $(N - 1) * N * \text{bytes} / N$，得到的结果完全相同。</li><li id="fn-19">真实代价实际上是 \((1 - \left(\frac{Z - 1}{Z}\right)^K) \cdot \frac{Z - 1}{Z}\) 即掷 $K$ 次 $Z$ 面骰子所得不同面数的期望比例，但它与前面给出的近似值非常接近。详见附录。</li></ol></section>
       
       
     <nav class="chapter-pager" aria-label="章节导航">
